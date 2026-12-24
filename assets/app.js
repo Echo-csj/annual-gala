@@ -8,9 +8,9 @@
   var LS_KEY = 'nhwb_v1';
 
   var TYPE = {
-    '致辞': '#D9B36A', '颁奖': '#C2403F', '表演': '#A85D7A', '抽奖': '#E6C88C', '仪式': '#B5804A',
-    '筹备': '#8A8274', '内容': '#A2978A', '人员': '#9A8478', '技术': '#7C93A0', '彩排': '#8F7A5E',
-    '休息': '#6E625B', '串场': '#A38C7C'
+    '致辞': '#A9791F', '颁奖': '#B0262E', '表演': '#9C4468', '抽奖': '#C08A2A', '仪式': '#9A5F26',
+    '筹备': '#7B7163', '内容': '#8A7760', '人员': '#8E6F5E', '技术': '#4E7285', '彩排': '#8A6A3C',
+    '休息': '#7D6F66', '串场': '#94795F'
   };
   var TASK_GROUPS = ['内容', '场地', '物料', '人员', '技术', '宣传', '彩排'];
   var SEG_ST = { todo: '未开始', doing: '进行中', done: '已完成', risk: '风险' };
@@ -64,6 +64,23 @@
   function offTag(off) { off = +off || 0; if (off === 0) return 'D-Day'; return off < 0 ? 'D' + off : 'D+' + off; }
   function validTime(s) { return /^([01]?\d|2[0-3]):[0-5]\d$/.test(String(s || '').trim()); }
   function normTime(s) { var p = String(s).trim().split(':'); return pad(+p[0]) + ':' + p[1]; }
+  /* 日期是否已定档（'' / null = 未定档） */
+  function hasDate(e) { return /^\d{4}-\d{2}-\d{2}$/.test(String((e && e.date) || '')); }
+  function dateTxt(e) { return hasDate(e) ? fmtYMD(dpart(e.date)) : '档期未定'; }
+  /* 印章 / 水印用字：取干支标签去掉「· 羊年」后的末字（丁未 → 未） */
+  function markOf(e) {
+    var mk = String((e && e.label) || '').split('·')[0].trim();
+    if (!mk || /待定/.test(mk)) return '年';
+    return mk.slice(-1);
+  }
+  /* 最近 n 个周六（年会通常放周六），用于定档快捷候选 */
+  function comingSaturdays(n) {
+    var out = [], d = new Date(); d.setHours(0, 0, 0, 0);
+    var add = (6 - d.getDay() + 7) % 7; if (add === 0) add = 7;
+    d.setDate(d.getDate() + add);
+    for (var i = 0; i < n; i++) out.push(new Date(d.getFullYear(), d.getMonth(), d.getDate() + i * 7));
+    return out;
+  }
   function icon(k) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' + ICON[k] + '</svg>'; }
 
   function toast(msg) {
@@ -163,23 +180,24 @@
   }
 
   function dueInfo(e, off, st) {
+    if (!hasDate(e)) return { date: null, label: '待定档', dn: null, over: false, now: false, tbd: true };
     var d = offDate(e.date, off), dn = daysFromNow(d);
-    var label, over = false;
+    var label, over = false, now = false;
     if (e.archived) { label = fmtMD(d); }
     else if (dn < 0 && st !== 'done') { label = '逾期 ' + (-dn) + ' 天'; over = true; }
-    else if (dn === 0 && st !== 'done') { label = '今天'; }
+    else if (dn === 0 && st !== 'done') { label = '今天'; now = true; }
     else { label = offTag(off); }
-    return { date: d, label: label, dn: dn, over: over };
+    return { date: d, label: label, dn: dn, over: over, now: now, tbd: false };
   }
 
   /* ================= 侧栏 ================= */
   function editionMenuHTML() {
     var ids = Object.keys(state.editions);
-    ids.sort(function (a, b) { return state.editions[b].date < state.editions[a].date ? -1 : 1; });
+    ids.sort(function (a, b) { return ((state.editions[b].date || '9999') < (state.editions[a].date || '9999')) ? -1 : 1; });
     var h = ids.map(function (id) {
       var e = state.editions[id], on = id === state.active;
       return '<div class="ed-item ' + (on ? 'on' : '') + '" data-act="switch-ed" data-id="' + id + '">' +
-        '<div><div class="t">' + esc(e.short || e.name) + '</div><small>' + fmtYMD(dpart(e.date)) + ' · ' + (e.archived ? '已归档' : '筹备中') + '</small></div>' +
+        '<div><div class="t">' + esc(e.short || e.name) + '</div><small>' + (hasDate(e) ? fmtYMD(dpart(e.date)) : '档期未定') + ' · ' + (e.archived ? '已归档' : '筹备中') + '</small></div>' +
         (on ? '<span class="tick">当前</span>' : '') + '</div>';
     }).join('');
     h += '<div class="ed-item ed-new" data-act="new-ed">＋ 新建届次（复制当前流程）</div>';
@@ -189,6 +207,7 @@
   function renderSide() {
     var e = ed();
     $('edName').textContent = e.short || e.name;
+    var seal = document.querySelector('.seal span'); if (seal) seal.textContent = markOf(e);
     $('edMenu').innerHTML = editionMenuHTML();
     $('edMenu').classList.toggle('on', !!ui.edMenu);
     $('edBtn').classList.toggle('open', !!ui.edMenu);
@@ -223,28 +242,31 @@
   }
 
   /* ================= 视图：指挥台 ================= */
-  function wuxingSVG() {
-    return '<svg width="176" height="176" viewBox="0 0 160 160" fill="none" aria-hidden="true">' +
-      '<circle cx="80" cy="80" r="63" stroke="rgba(228,204,150,.13)" stroke-width="1" stroke-dasharray="1 5"/>' +
-      '<path d="M25.7 93.5 A56 56 0 0 1 64.6 26.2" stroke="#C2403F" stroke-width="1.6" stroke-linecap="round"/>' +
-      '<path d="M95.4 26.2 A56 56 0 0 1 134.3 93.5" stroke="#C9A55C" stroke-width="1.6" stroke-linecap="round"/>' +
-      '<path d="M118.9 120.3 A56 56 0 0 1 41.1 120.3" stroke="rgba(232,216,188,.32)" stroke-width="1.2" stroke-dasharray="3 4" stroke-linecap="round"/>' +
-      '<text x="34" y="58" font-size="9" fill="#D98A82" font-family="Songti SC,serif" text-anchor="middle">生</text>' +
-      '<text x="126" y="58" font-size="9" fill="#D9B36A" font-family="Songti SC,serif" text-anchor="middle">生</text>' +
-      '<text x="80" y="141" font-size="9" fill="rgba(232,216,188,.5)" font-family="Songti SC,serif" text-anchor="middle" letter-spacing="2">克</text>' +
-      '<circle cx="80" cy="24" r="15" fill="#2A2118" stroke="#D9B36A" stroke-width="1.2"/><text x="80" y="28.5" font-size="12.5" fill="#F3DCAB" font-family="Songti SC,serif" text-anchor="middle">土</text>' +
-      '<circle cx="31.5" cy="108" r="15" fill="#2A1214" stroke="#C2403F" stroke-width="1.2"/><text x="31.5" y="112.5" font-size="12.5" fill="#F0B9B4" font-family="Songti SC,serif" text-anchor="middle">火</text>' +
-      '<circle cx="128.5" cy="108" r="15" fill="#26221C" stroke="#EFE6D2" stroke-width="1.2"/><text x="128.5" y="112.5" font-size="12.5" fill="#F4EDE0" font-family="Songti SC,serif" text-anchor="middle">金</text>' +
-      '<circle cx="80" cy="80" r="23" fill="rgba(18,12,10,.92)" stroke="rgba(228,204,150,.35)" stroke-width="1"/>' +
-      '<text x="80" y="78" font-size="19" fill="#F7F0E2" font-family="Songti SC,serif" text-anchor="middle">未</text>' +
-      '<text x="80" y="93" font-size="8.5" fill="#C9A55C" font-family="Songti SC,serif" text-anchor="middle" letter-spacing="1">土 · 通关</text>' +
+  /* 纯装饰：五瓣环（无文字、无释义）—— 羊年届次的视觉点缀 */
+  function ornamentSVG() {
+    var pts = [], cols = ['#8E1B22', '#C9A55C', '#B08A3E', '#A8262D', '#C9A55C'];
+    for (var i = 0; i < 5; i++) { var a = (-90 + i * 72) * Math.PI / 180; pts.push([75 + Math.cos(a) * 42, 75 + Math.sin(a) * 42]); }
+    var poly = pts.map(function (p) { return p[0].toFixed(1) + ',' + p[1].toFixed(1); }).join(' ');
+    var dots = pts.map(function (p, i) {
+      return '<circle cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="' + (i === 0 ? 7.5 : 5) + '" fill="' + cols[i] + '" fill-opacity="' + (i === 0 ? '.72' : '.5') + '"/>';
+    }).join('');
+    return '<svg class="hero-orn" width="200" height="200" viewBox="0 0 150 150" fill="none" aria-hidden="true">' +
+      '<circle cx="75" cy="75" r="70" stroke="#B08A3E" stroke-opacity=".42" stroke-width="1" stroke-dasharray="1 5"/>' +
+      '<circle cx="75" cy="75" r="56" stroke="#8E1B22" stroke-opacity=".26" stroke-width="1"/>' +
+      '<polygon points="' + poly + '" stroke="#B08A3E" stroke-opacity=".5" stroke-width="1"/>' +
+      dots +
+      '<circle cx="75" cy="75" r="12" stroke="#8E1B22" stroke-opacity=".5" stroke-width="1.2"/><circle cx="75" cy="75" r="2.6" fill="#8E1B22" fill-opacity=".62"/>' +
       '</svg>';
   }
 
   function viewDash() {
     var e = ed();
-    var dn = e.archived ? null : daysFromNow(e.date);
-    var wd = weekName(dpart(e.date));
+    var dated = hasDate(e);
+    var arch = !!e.archived;
+    var dn = (dated && !arch) ? daysFromNow(e.date) : null;
+    var wd = dated ? weekName(dpart(e.date)) : '';
+    var isGoat = /羊/.test(e.label || '') || /羊/.test(e.name || '');
+
     var groups = e.stages.map(function (s) {
       var sc = schedule(e, s.id);
       var done = sc.rows.filter(function (r) { return r.seg.st === 'done'; }).length;
@@ -254,7 +276,7 @@
     groups.forEach(function (g) { segAll += g.total; segDone += g.done; });
     var tDone = e.tasks.filter(function (t) { return t.st === 'done'; }).length;
     var awDone = e.awards.filter(function (a) { return a.st === 'done'; }).length;
-    var overdue = e.tasks.filter(function (t) { return t.st !== 'done' && t.st !== 'blocked' && daysFromNow(offDate(e.date, t.off)) < 0 && !e.archived; });
+    var overdue = dated ? e.tasks.filter(function (t) { return t.st !== 'done' && t.st !== 'blocked' && daysFromNow(offDate(e.date, t.off)) < 0 && !arch; }) : [];
     var risks = [];
     groups.forEach(function (g) {
       g.sc.rows.forEach(function (r) { if (r.seg.st === 'risk') risks.push({ t: r.seg.t, m: g.def.name + ' · 标记为风险' }); });
@@ -264,26 +286,39 @@
     e.tasks.filter(function (t) { return t.st === 'blocked'; }).forEach(function (t) { risks.push({ t: t.t, m: '筹备阻塞 · ' + t.owner }); });
     e.awards.filter(function (a) { return a.st === 'risk'; }).forEach(function (a) { risks.push({ t: a.t, m: '奖项有风险' }); });
 
-    /* hero */
+    /* —— Hero：档期是一等公民，点击日期胶囊即改期 —— */
+    var pen = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>';
+    var chip = dated
+      ? '<button class="date-chip" data-act="open-tbd" type="button" title="点击改期 · 截止日与里程碑随之重算">' + pen + '<span>' + fmtYMD(dpart(e.date)) + ' ' + wd + '</span></button>'
+      : '<button class="date-chip tbd" data-act="open-tbd" type="button">＋ 点击定档期</button>';
+
     var cd;
-    if (e.archived || (dn !== null && dn < -1)) {
+    if (!dated) {
+      cd = '<div class="cd-label">盛典档期</div><div class="cd-num small">待定</div>' +
+        '<button class="btn btn-primary btn-sm" data-act="open-tbd" type="button" style="margin-top:12px">先定档期 →</button>';
+    } else if (arch) {
       cd = '<div class="cd-label">' + esc(e.label) + '</div><div class="cd-num small">已归档</div><div class="cd-note">' + fmtYMD(dpart(e.date)) + ' · 素材与流程留存</div>';
-    } else if (dn > 0) {
-      cd = '<div class="cd-label">距盛典还有</div><div class="cd-row"><div class="cd-num">' + dn + '</div><div class="cd-unit">天</div></div><div class="cd-note">' + fmtYMD(dpart(e.date)) + ' · ' + wd + '</div>';
+    } else if (dn < 0) {
+      cd = '<div class="cd-label">' + esc(e.label) + '</div><div class="cd-num small">已举办</div><div class="cd-note">' + fmtYMD(dpart(e.date)) + ' · ' + (-dn) + ' 天前</div>';
     } else if (dn === 0) {
       cd = '<div class="cd-label">' + esc(e.label) + '</div><div class="cd-num small">今日 · 盛典</div><div class="cd-note">' + fmtYMD(dpart(e.date)) + ' · ' + wd + '</div>';
     } else {
-      cd = '<div class="cd-label">' + esc(e.label) + '</div><div class="cd-num small">已举办</div><div class="cd-note">' + fmtYMD(dpart(e.date)) + ' · ' + (-dn) + ' 天前</div>';
+      cd = '<div class="cd-label">距盛典还有</div><div class="cd-row"><div class="cd-num">' + dn + '</div><div class="cd-unit">天</div></div><div class="cd-note">' + fmtYMD(dpart(e.date)) + ' · ' + wd + '　<span style="color:var(--wine);cursor:pointer" data-act="open-tbd">改期</span></div>';
     }
 
     var hero = '<section class="hero">' +
-      '<div class="hero-mark">' + esc(isGoat ? '未' : '年') + '</div>' +
+      '<div class="hero-mark">' + esc(markOf(e)) + '</div>' +
+      (isGoat ? ornamentSVG() : '') +
       '<div class="hero-inner">' +
       '<div><div class="eyebrow">' + esc(e.label || '') + ' · ' + esc(String(e.short || e.name).split('·')[0].trim()) + '</div>' +
       '<h1 class="hero-title">年度颁奖盛典</h1>' +
       '<p class="hero-sub">年会项目组 · 工作推进平台　｜　流程固定化 · 分工到人 · 节点倒排</p>' +
-      '<div class="hero-meta"><span>' + fmtYMD(dpart(e.date)) + ' ' + wd + '</span><span class="sep"></span><span>' + esc(e.venue || '场地待定') + '</span><span class="sep"></span><span>' + e.stages.length + ' 个阶段 · ' + segAll + ' 个环节</span></div>' +
+      '<div class="hero-meta">' + chip + '<span class="sep"></span><span>' + esc(e.venue || '场地待定') + '</span><span class="sep"></span><span>' + e.stages.length + ' 个阶段 · ' + segAll + ' 个环节</span></div>' +
       '</div><div class="cd">' + cd + '</div></div></section>';
+
+    /* —— 未定档：把「先定档期」摆在最显眼处 —— */
+    var guide = (!dated && !arch) ? '<div class="alert" style="margin-top:14px"><span>!</span><div><b>还没定档期</b>　年会日期是整套筹备的「零刻度」：' + e.tasks.length + ' 项筹备的截止日、' + e.milestones.length + ' 个倒排节点、' + e.stages.length + ' 个阶段的日期，都从这一天往前推。' +
+      '<button class="btn btn-primary btn-sm" data-act="open-tbd" type="button" style="margin-left:8px">定档期 →</button></div></div>' : '';
 
     var pSeg = segAll ? Math.round(segDone / segAll * 100) : 0;
     var pTask = e.tasks.length ? Math.round(tDone / e.tasks.length * 100) : 0;
@@ -295,13 +330,77 @@
       '<div class="kpi"><div class="kpi-label">逾期与风险<span>预警</span></div><div class="kpi-val' + (overdue.length + risks.length > 0 ? ' risk' : '') + '">' + (overdue.length + risks.length) + '<small>项</small></div><div class="kpi-sub">逾期 ' + overdue.length + ' · 风险 ' + risks.length + '</div><span class="bar"><i style="width:' + Math.min(100, (overdue.length + risks.length) * 12) + '%"></i></span></div>' +
       '</div>';
 
-    /* 三线进度 */
-    var spHTML = groups.map(function (g, i) {
-      var d = offDate(e.date, g.def.dateOff);
+    /* —— 今日聚焦：逾期 → 今天 → 在办 → 三天内；当天有阶段则把未完成环节一并列出 —— */
+    var today = new Date();
+    var focus = [];
+    if (dated && !arch) {
+      e.tasks.forEach(function (t) {
+        if (t.st === 'done' || t.st === 'blocked') return;
+        var di = dueInfo(e, t.off, t.st); if (di.dn === null) return;
+        var pri = -1, when = '', urgent = false;
+        if (di.dn < 0) { pri = 0; when = '逾期 ' + (-di.dn) + ' 天'; urgent = true; }
+        else if (di.dn === 0) { pri = 1; when = '今天'; urgent = true; }
+        else if (t.st === 'doing' && di.dn <= 21) { pri = 2; when = offTag(t.off) + ' · 在办'; }
+        else if (di.dn <= 5) { pri = 3; when = offTag(t.off); }
+        if (pri >= 0) focus.push({ kind: 'task', pri: pri, dn: di.dn, when: when, urgent: urgent, t: t });
+      });
+      /* 今天到期 / 已过期的倒排节点，也进聚焦 */
+      e.milestones.forEach(function (m) {
+        if (m.st === 'done') return;
+        var mdn = daysFromNow(offDate(e.date, m.off));
+        if (mdn > 0) return;
+        focus.push({ kind: 'ms', pri: mdn < 0 ? 0 : 1, dn: mdn, when: mdn === 0 ? '今日节点' : '逾期 ' + (-mdn) + ' 天', urgent: true, m: m });
+      });
+      groups.forEach(function (g) {
+        if (daysFromNow(offDate(e.date, g.def.dateOff)) !== 0) return;
+        g.sc.rows.forEach(function (r) {
+          if (r.seg.st === 'done') return;
+          focus.push({ kind: 'seg', pri: 0, dn: 0, when: '今日流程', urgent: true, seg: r.seg, stage: g.def, idx: r.idx, time: toHHMM(r.start) });
+        });
+      });
+      focus.sort(function (a, b) { return a.pri - b.pri || a.dn - b.dn; });
+    }
+    var focusRows = focus.slice(0, 5).map(function (f) {
+      if (f.kind === 'seg') {
+        return '<div class="focus-row urgent">' +
+          '<span class="focus-when">' + f.when + '</span>' +
+          '<div class="focus-main" data-act="goto-seg" data-id="' + f.seg.id + '" data-stage="' + f.stage.id + '">' +
+          '<div class="focus-t">' + esc(f.stage.name) + ' · ' + esc(f.seg.t) + '</div>' +
+          '<div class="focus-m">' + f.time + ' 开始 · 第 ' + f.idx + ' 项 · ' + esc(f.seg.owner || '待定') + '</div></div>' +
+          '<button class="focus-btn" data-act="seg-done" data-id="' + f.seg.id + '" type="button" title="直接标记完成">✓ 完成</button></div>';
+      }
+      if (f.kind === 'ms') {
+        return '<div class="focus-row urgent">' +
+          '<span class="focus-when">' + f.when + '</span>' +
+          '<div class="focus-main" data-act="goto-ms">' +
+          '<div class="focus-t">' + esc(f.m.t) + '</div>' +
+          '<div class="focus-m">倒排里程碑 · ' + esc(f.m.owner || '待定') + '</div></div>' +
+          '<button class="focus-btn" data-act="ms-done" data-id="' + f.m.id + '" type="button" title="直接标记完成">✓ 完成</button></div>';
+      }
+      var t = f.t;
+      return '<div class="focus-row' + (f.urgent ? ' urgent' : '') + '">' +
+        '<span class="focus-when">' + f.when + '</span>' +
+        '<div class="focus-main" data-act="goto-task" data-id="' + t.id + '">' +
+        '<div class="focus-t">' + esc(t.t) + '</div>' +
+        '<div class="focus-m">' + esc(t.g) + ' · ' + esc(t.owner || '待定') + '</div></div>' +
+        '<button class="focus-btn" data-act="task-quick" data-id="' + t.id + '" type="button" title="直接标记完成">✓ 完成</button></div>';
+    }).join('');
+
+    var focusMeta = dated ? (today.getMonth() + 1) + '.' + today.getDate() + ' ' + weekName(today) + ' · ' + focus.length + ' 项' : '定档后按日聚焦';
+    var focusBody;
+    if (arch) focusBody = '<div class="focus-empty"><b>✓</b><span>本届已归档，无待办事项。</span></div>';
+    else if (!dated) focusBody = '<div class="focus-empty"><b>→</b><span>定了档期，这里每天自动列出：逾期的、今天到期的、在办的，以及当天要走的流程。</span></div>';
+    else focusBody = focusRows || '<div class="focus-empty"><b>✓</b><span>今天没有到期或逾期的事项，按右侧「接下来」的节点推进即可。</span></div>';
+    var focusCard = '<div class="card"><div class="sec-head"><h2 class="sec-title">今日聚焦</h2><span class="sec-meta">' + focusMeta + '</span></div>' + focusBody +
+      (focus.length > 5 ? '<div style="margin-top:10px"><button class="btn btn-sm btn-ghost" data-act="nav" data-view="tasks" type="button">还有 ' + (focus.length - 5) + ' 项 →</button></div>' : '') + '</div>';
+
+    /* —— 三线进度 —— */
+    var spHTML = groups.map(function (g) {
+      var d = dated ? offDate(e.date, g.def.dateOff) : null;
       var p = g.total ? Math.round(g.done / g.total * 100) : 0;
       var overTxt = g.sc.over ? '<span class="over">超出截止 ' + g.def.limit + '</span>' : '截止 ' + g.def.limit;
       return '<div class="sp" data-act="goto-stage" data-stage="' + g.def.id + '">' +
-        '<div class="sp-date">' + fmtMD(d) + '<b>' + weekName(d) + '</b></div>' +
+        '<div class="sp-date">' + (d ? fmtMD(d) + '<b>' + weekName(d) + '</b>' : '—<b>待定档</b>') + '</div>' +
         '<div class="sp-main"><div class="sp-name">' + esc(g.def.name) + '<small>' + esc(g.def.sub || '') + '</small></div>' +
         '<div class="sp-info"><span>' + offTag(g.def.dateOff) + ' · ' + toHHMM(g.sc.start) + ' – ' + toHHMM(g.sc.end) + ' · ' + hdur(g.sc.total) + ' · ' + g.total + ' 个环节</span>' + overTxt + '</div>' +
         '<span class="bar" style="margin-top:8px"><i style="width:' + p + '%"></i></span></div>' +
@@ -309,54 +408,67 @@
     }).join('');
     var stagesCard = '<div class="card"><div class="sec-head"><h2 class="sec-title">三线进度</h2><span class="sec-meta">点击进入流程编排 →</span></div>' + spHTML + '</div>';
 
-    /* 近期待办 */
-    var upcoming = e.tasks.filter(function (t) { return t.st !== 'done'; }).slice().sort(function (a, b) { return a.off - b.off; }).slice(0, 6);
-    var upHTML = upcoming.length ? upcoming.map(function (t) {
-      var di = dueInfo(e, t.off, t.st);
-      return '<div class="ri" data-act="goto-task" data-id="' + t.id + '">' +
-        '<span class="ri-due' + (di.over ? ' warn' : '') + '">' + di.label + '</span>' +
-        '<span class="st-dot ' + (t.st === 'doing' ? 'doing' : t.st === 'blocked' ? 'risk' : '') + '"></span>' +
-        '<span class="ri-title">' + esc(t.t) + '</span><span class="ri-owner">' + esc(t.owner) + '</span></div>';
-    }).join('') : '<div class="empty">筹备事项已全部完成。</div>';
-    var upCard = '<div class="card"><div class="sec-head"><h2 class="sec-title">近期待办</h2><span class="sec-meta">按截止日排序</span></div>' + upHTML +
-      '<div style="margin-top:12px"><button class="btn btn-sm btn-ghost" data-act="nav" data-view="tasks">查看全部 ' + e.tasks.length + ' 项筹备 →</button></div></div>';
-
-    /* 五行（羊年届次）/ 往届归档说明 */
-    var isGoat = /羊/.test(e.label || '') || /羊/.test(e.name || '');
-    var wx;
-    if (isGoat) {
-      wx = '<div class="card"><div class="sec-head"><h2 class="sec-title">羊年五行</h2><span class="sec-meta">丁未 · 未土通关</span></div>' +
-        '<div class="wx-ring">' + wuxingSVG() + '</div>' +
-        '<p class="wx-text"><b>火克金，得土通关。</b>暗红属火，白金属金，二色本相克；未羊属土，居中调和 —— 火生土、土生金，化克为生。以热情（火）耕耘，以厚土（土）承载，终成金果（金）。</p>' +
-        '<div class="wx-legend"><span><i class="wx-dot" style="background:#C2403F"></i>火 · 暗红</span><span><i class="wx-dot" style="background:#D9B36A"></i>土 · 未羊</span><span><i class="wx-dot" style="background:#EFE6D2"></i>金 · 白金</span></div>' +
-        '<div class="wx-src">2027 丁未年 · 纳音天河水 · 未为木库</div></div>';
+    /* —— 接下来：下一个倒排节点 + 最近截止 —— */
+    var nextMs = null;
+    e.milestones.slice().sort(function (a, b) { return a.off - b.off; }).forEach(function (m) {
+      if (nextMs || m.st === 'done') return;
+      if (dated && !arch && daysFromNow(offDate(e.date, m.off)) < 0) return;
+      nextMs = m;
+    });
+    var nextBig;
+    if (nextMs) {
+      var nd = dated ? offDate(e.date, nextMs.off) : null;
+      var ndn = nd ? daysFromNow(nd) : null;
+      var whenTxt;
+      if (!nd) whenTxt = '下一个节点 · 档期未定';
+      else if (ndn === 0) whenTxt = '下一个节点 · 今天';
+      else if (ndn < 0) whenTxt = '下一个节点 · 已过 ' + (-ndn) + ' 天';
+      else whenTxt = '下一个节点 · ' + offTag(nextMs.off) + ' · ' + fmtMD(nd) + ' ' + weekName(nd) + ' · 还有 ' + ndn + ' 天';
+      nextBig = '<div class="next-big">' +
+        '<div class="next-when' + (ndn !== null && ndn <= 3 ? ' soon' : '') + '">' + whenTxt + '</div>' +
+        '<div class="next-t" data-act="goto-ms">' + esc(nextMs.t) + '</div>' +
+        '<div class="next-m"><span>负责人 · ' + esc(nextMs.owner || '待定') + '</span><span>点击查看全部节点 →</span></div></div>';
     } else {
-      wx = '<div class="card"><div class="sec-head"><h2 class="sec-title">往届归档</h2><span class="sec-meta">' + esc(e.label || '') + '</span></div>' +
-        '<p class="wx-text">本届已归档。三场流程、' + e.awards.length + ' 个奖项、' + e.tasks.length + ' 项筹备、人员分工与倒排节点全部原样保留，作为下一届的母版 —— 新建届次时会自动整套复制。</p>' +
-        '<div class="wx-src">' + fmtYMD(dpart(e.date)) + ' 举办 · 数据仅供查阅与复盘</div></div>';
+      nextBig = '<div class="next-big"><div class="next-when">节点</div><div class="next-m"><span>' + (arch ? '本届已归档。' : (!dated ? '定档后自动排出倒排节点。' : '所有里程碑均已完成。')) + '</span></div></div>';
     }
+    var nextTasks = dated ? e.tasks.filter(function (t) { return t.st !== 'done' && t.st !== 'blocked'; })
+      .map(function (t) { return { t: t, di: dueInfo(e, t.off, t.st) }; })
+      .filter(function (x) { return x.di.dn !== null && x.di.dn >= 0; })
+      .sort(function (a, b) { return a.di.dn - b.di.dn; }).slice(0, 4) : [];
+    var nextRows = nextTasks.map(function (x) {
+      return '<div class="next-row" data-act="goto-task" data-id="' + x.t.id + '">' +
+        '<span class="nr-d">' + fmtMD(x.di.date) + '</span><span class="nr-t">' + esc(x.t.t) + '</span>' +
+        '<span style="font-family:var(--mono);font-size:11px;color:' + (x.di.dn === 0 ? 'var(--wine)' : 'var(--muted)') + '">' + (x.di.dn === 0 ? '今天' : '还有 ' + x.di.dn + ' 天') + '</span></div>';
+    }).join('');
+    var nextCard = '<div class="card"><div class="sec-head"><h2 class="sec-title">接下来</h2><span class="sec-meta">' + (dated ? '下一个节点 · 最近截止' : '等待定档') + '</span></div>' + nextBig + nextRows + '</div>';
 
-    /* 提醒 */
+    /* —— 提醒 —— */
     var alerts = '';
-    overdue.slice(0, 3).forEach(function (t) { alerts += '<div class="alert"><span>!</span><div><b>逾期</b>　' + esc(t.t) + '　<span style="opacity:.7">' + esc(t.owner) + '</span></div></div>'; });
+    overdue.slice(0, 3).forEach(function (t) { alerts += '<div class="alert" data-act="goto-task" data-id="' + t.id + '" style="cursor:pointer"><span>!</span><div><b>逾期</b>　' + esc(t.t) + '　<span style="opacity:.7">' + esc(t.owner) + '</span></div></div>'; });
     risks.slice(0, 4).forEach(function (r) { alerts += '<div class="alert"><span>!</span><div><b>' + esc(r.t) + '</b><br><span style="opacity:.75;font-size:11.5px">' + esc(r.m) + '</span></div></div>'; });
     if (!alerts) {
       var pendAw = e.awards.filter(function (a) { return a.st !== 'done'; }).length;
-      alerts = (pendAw && !e.archived)
+      alerts = (pendAw && !arch)
         ? '<div class="alert ok"><span>·</span><div>当前无逾期与风险项。<br><span style="opacity:.75;font-size:11.5px">' + pendAw + ' 个奖项尚未定稿，名单与颁奖嘉宾待确认。</span></div></div>'
         : '<div class="alert ok"><span>·</span><div>当前无逾期与风险项，按倒排节点推进即可。</div></div>';
     }
     var alertCard = '<div class="card"><div class="sec-head"><h2 class="sec-title">提醒</h2><span class="sec-meta">' + (overdue.length + risks.length) + ' 条</span></div>' + alerts + '</div>';
 
-    /* 里程碑 */
+    /* —— 往届归档说明 —— */
+    var archCard = arch ? '<div class="card"><div class="sec-head"><h2 class="sec-title">往届归档</h2><span class="sec-meta">' + esc(e.label || '') + '</span></div>' +
+      '<p class="hint">本届已归档。三场流程、' + e.awards.length + ' 个奖项、' + e.tasks.length + ' 项筹备、人员分工与倒排节点全部原样保留，作为下一届的母版 —— 新建届次时会自动整套复制。</p>' +
+      '<div class="hint" style="margin-top:10px;font-family:var(--mono)">' + (dated ? fmtYMD(dpart(e.date)) + ' 举办 · ' : '') + '数据仅供查阅与复盘</div></div>' : '';
+
+    /* —— 里程碑（横向） —— */
     var msNodes = e.milestones.slice().sort(function (a, b) { return a.off - b.off; }).map(function (m) {
+      var md = dated ? offDate(e.date, m.off) : null;
       return '<div class="ms-node ' + m.st + '" data-act="goto-ms">' +
         '<span class="ms-dot"></span><div class="ms-d">' + offTag(m.off) + '</div>' +
-        '<div class="ms-t">' + esc(m.t) + '</div><div class="ms-o">' + esc(m.owner) + ' · ' + fmtMD(offDate(e.date, m.off)) + '</div></div>';
+        '<div class="ms-t">' + esc(m.t) + '</div><div class="ms-o">' + esc(m.owner) + (md ? ' · ' + fmtMD(md) : '') + '</div></div>';
     }).join('');
     var msCard = '<div class="card" style="margin-top:14px"><div class="sec-head"><h2 class="sec-title">倒排里程碑</h2><span class="sec-meta">以盛典日为 T-0</span></div><div class="ms-strip">' + msNodes + '</div></div>';
 
-    return hero + kpis + '<div class="grid-2"><div class="stack">' + stagesCard + upCard + '</div><div class="stack">' + wx + alertCard + '</div></div>' + msCard;
+    return hero + guide + kpis + '<div class="grid-2"><div class="stack">' + focusCard + stagesCard + '</div><div class="stack">' + nextCard + alertCard + archCard + '</div></div>' + msCard;
   }
 
   /* ================= 视图：流程编排 ================= */
@@ -370,7 +482,9 @@
       return '<button class="stage-tab' + (s.id === ui.stage ? ' on' : '') + '" data-act="stage" data-stage="' + s.id + '">' + esc(s.name) + '<small>' + esc(s.sub || '') + '</small></button>';
     }).join('');
 
+    var sd = hasDate(e) ? offDate(e.date, st.dateOff) : null;
     var meta = '<div class="stage-meta">' +
+      '<button class="date-chip" data-act="open-tbd" type="button" title="改期 · 三个阶段日期、筹备截止日同步重算">' + (sd ? fmtMD(sd) + ' ' + weekName(sd) + ' · ' + offTag(st.dateOff) : '待定档') + '</button>' +
       '<label>起始 <input class="tin" type="text" inputmode="numeric" data-stage-field="start" value="' + esc(st.start) + '" title="阶段开始时间 HH:MM"></label>' +
       '<span>结束 <em class="' + (sc.over ? 'over' : '') + '">' + toHHMM(sc.end) + '</em></span>' +
       '<span>时长 <em>' + hdur(sc.total) + '</em></span>' +
@@ -451,7 +565,7 @@
       '<div class="kpi"><div class="kpi-label">奖项总数</div><div class="kpi-val">' + e.awards.length + '<small>项</small></div><div class="kpi-sub">主会场 ' + e.awards.filter(function (a) { return a.venue === 'main'; }).length + ' · 晚宴场 ' + e.awards.filter(function (a) { return a.venue === 'night'; }).length + '</div></div>' +
       '<div class="kpi"><div class="kpi-label">已定稿</div><div class="kpi-val">' + done + '<small>/ ' + e.awards.length + '</small></div><div class="kpi-sub">待确认 ' + pend + ' 项</div><span class="bar gold"><i style="width:' + Math.round(done / (e.awards.length || 1) * 100) + '%"></i></span></div>' +
       '<div class="kpi"><div class="kpi-label">当前筛选时长</div><div class="kpi-val">' + hdur(totalDur) + '</div><div class="kpi-sub">' + list.length + ' 个奖项的计划用时</div></div>' +
-      '<div class="kpi"><div class="kpi-label">颁奖嘉宾</div><div class="kpi-val">' + Object.keys(chairs).length + '<small>人</small></div><div class="kpi-sub">' + (risky ? ('<span style="color:#F08C81">' + risky + ' 项有风险</span>') : '按奖项逐一对接') + '</div></div>' +
+      '<div class="kpi"><div class="kpi-label">颁奖嘉宾</div><div class="kpi-val">' + Object.keys(chairs).length + '<small>人</small></div><div class="kpi-sub">' + (risky ? ('<span style="color:#B33124">' + risky + ' 项有风险</span>') : '按奖项逐一对接') + '</div></div>' +
       '</div>';
 
     return head + stats + '<div class="filters">' + chips + '</div>' +
@@ -478,9 +592,12 @@
       var cards = items.map(function (t) {
         var di = dueInfo(e, t.off, t.st);
         return '<div class="kcard" draggable="true" data-task="' + t.id + '" data-act="open-task" data-id="' + t.id + '">' +
-          '<div class="kcard-top"><span class="kg">' + esc(t.g) + '</span><span class="kdue' + (di.over ? ' over' : '') + '">' + di.label + '</span></div>' +
+          '<div class="kcard-top"><span class="kg">' + esc(t.g) + '</span><span class="kdue' + (di.over ? ' over' : di.now ? ' now' : '') + '">' + di.label + '</span></div>' +
           '<div class="kcard-t">' + esc(t.t) + '</div>' +
-          '<div class="kcard-f"><span>' + esc(t.owner) + '</span><span class="kdue-badge">' + fmtMD(di.date) + '</span></div></div>';
+          '<div class="kcard-f"><span>' + esc(t.owner) + '</span>' +
+          '<span style="display:flex;align-items:center;gap:6px"><span class="kdue-badge">' + (di.date ? fmtMD(di.date) : '待定档') + '</span>' +
+          (t.st === 'done' ? '' : '<button class="kcard-go" data-act="task-quick" data-id="' + t.id + '" type="button" title="标记完成">✓</button>') +
+          '</span></div></div>';
       }).join('');
       var dot = c.k === 'doing' ? 'doing' : c.k === 'done' ? 'done' : c.k === 'blocked' ? 'risk' : '';
       return '<div class="kcol' + (c.k === 'done' ? '' : '') + '" data-col="' + c.k + '">' +
@@ -495,8 +612,8 @@
       '<div class="head-actions"><button class="btn btn-primary" data-act="add-task">＋ 新增事项</button></div></div>';
 
     var strip = '<div class="card" style="margin-bottom:14px;padding:16px 20px"><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:9px">' +
-      '<div style="font-size:12.5px;color:var(--ivory-2)">已完成 <b style="font-family:var(--mono);color:#FBF3E3;font-weight:500">' + done + '</b> / ' + e.tasks.length + '　·　进行中 ' + doing + '　·　待启动 ' + todo + '　·　阻塞 ' + blocked + '</div>' +
-      '<div style="font-family:var(--mono);font-size:12px;color:var(--gold-2)">' + pct + '%</div></div><span class="bar gold"><i style="width:' + pct + '%"></i></span></div>';
+      '<div style="font-size:12.5px;color:var(--ink-2)">已完成 <b style="font-family:var(--mono);color:var(--wine);font-weight:600">' + done + '</b> / ' + e.tasks.length + '　·　进行中 ' + doing + '　·　待启动 ' + todo + '　·　阻塞 ' + blocked + '</div>' +
+      '<div style="font-family:var(--mono);font-size:12px;color:var(--gold-3)">' + pct + '%</div></div><span class="bar gold"><i style="width:' + pct + '%"></i></span></div>';
 
     return head + strip + '<div class="filters">' + chips + '</div><div class="kanban" id="kanban">' + kanban + '</div>';
   }
@@ -529,12 +646,13 @@
   /* ================= 视图：倒排里程碑 ================= */
   function viewMs() {
     var e = ed();
+    var dated = hasDate(e);
     var list = e.milestones.slice().sort(function (a, b) { return a.off - b.off; });
     var items = list.map(function (m) {
-      var d = offDate(e.date, m.off);
-      var isToday = !e.archived && daysFromNow(d) === 0;
+      var d = dated ? offDate(e.date, m.off) : null;
+      var isToday = !!d && !e.archived && daysFromNow(d) === 0;
       return '<div class="vms-item ' + m.st + '">' +
-        '<div class="vms-d">' + fmtYMD(d) + '<b>' + offTag(m.off) + '</b>' + (isToday ? '<span class="vms-today">今天</span>' : '') + '</div>' +
+        '<div class="vms-d">' + (d ? fmtYMD(d) : '—') + '<b>' + offTag(m.off) + '</b>' + (isToday ? '<span class="vms-today">今天</span>' : '') + '</div>' +
         '<button class="vms-dot" data-act="ms-cycle" data-id="' + m.id + '" title="' + ({ todo: '待启动', doing: '进行中', done: '已完成', risk: '风险' }[m.st] || '') + '，点击切换"></button>' +
         '<div class="vms-body"><input class="gin vms-t" data-ms="t" data-id="' + m.id + '" value="' + esc(m.t) + '">' +
         '<input class="gin vms-o" data-ms="owner" data-id="' + m.id + '" value="' + esc(m.owner) + '"></div>' +
@@ -545,7 +663,10 @@
       '<p class="page-sub">以盛典日为 T-0 向前倒排；改届次日期，所有节点与筹备截止日自动重算</p></div>' +
       '<div class="head-actions"><button class="btn btn-primary" data-act="add-ms">＋ 新增节点</button></div></div>';
 
-    return head + '<div class="card"><div class="sec-head"><h2 class="sec-title">' + esc(e.label) + ' · ' + fmtYMD(dpart(e.date)) + '</h2><span class="sec-meta">' + e.milestones.length + ' 个节点</span></div><div class="vms">' + (items || '<div class="empty">暂无里程碑。</div>') + '</div></div>';
+    var chip = dated
+      ? '<button class="date-chip" data-act="open-tbd" type="button" title="改期 · 全部节点自动重排">' + fmtYMD(dpart(e.date)) + ' ' + weekName(dpart(e.date)) + '</button>'
+      : '<button class="date-chip tbd" data-act="open-tbd" type="button">＋ 先定档期</button>';
+    return head + '<div class="card"><div class="sec-head"><h2 class="sec-title">' + esc(e.label) + '</h2><span class="sec-meta" style="display:flex;align-items:center;gap:8px">' + chip + '<span>' + e.milestones.length + ' 个节点</span></span></div><div class="vms">' + (items || '<div class="empty">暂无里程碑。</div>') + '</div></div>';
   }
 
   /* ================= 视图：数据与协作 ================= */
@@ -588,16 +709,18 @@
       '<p class="hint" style="margin-top:12px">冲突保护：推送前会比对远端版本，若同事已先推送，会提示先「拉取」再改，避免互相覆盖。</p>' +
       '</div>';
 
-    var c3 = '<div class="card"><div class="sec-head"><h2 class="sec-title">快捷键</h2><span class="sec-meta">高效操作</span></div>' +
+    var c3 = '<div class="card"><div class="sec-head"><h2 class="sec-title">快捷操作</h2><span class="sec-meta">少点几下</span></div>' +
       '<div class="klist">' +
-      '<div><span class="kbd">⌘ K</span>全局搜索（环节 / 奖项 / 筹备 / 人员）<span>Ctrl+K 同效</span></div>' +
+      '<div><span class="kbd">点日期</span>首页日期胶囊 = 改期；筹备截止、里程碑、阶段日期全部自动重算<span>一处改，处处算</span></div>' +
+      '<div><span class="kbd">✓</span>今日聚焦 / 看板卡片上的 ✓，一键标记完成<span>不用开抽屉</span></div>' +
+      '<div><span class="kbd">⌘ K</span>全局搜索（环节 / 奖项 / 筹备 / 人员 / 节点）<span>Ctrl+K 同效</span></div>' +
       '<div><span class="kbd">⌘ 1–7</span>快速切换模块<span>对应侧栏顺序</span></div>' +
       '<div><span class="kbd">N</span>在流程编排中新增环节<span>仅流程页生效</span></div>' +
       '<div><span class="kbd">Esc</span>关闭抽屉 / 搜索面板<span></span></div>' +
       '<div><span class="kbd">拖动</span>流程行可拖动排序；看板卡片可拖动换列<span></span></div>' +
       '</div></div>';
 
-    var c4 = '<div class="card"><div class="sec-head"><h2 class="sec-title">模板说明</h2><span class="sec-meta">v1.0</span></div>' +
+    var c4 = '<div class="card"><div class="sec-head"><h2 class="sec-title">模板说明</h2><span class="sec-meta">v1.1</span></div>' +
       '<p class="hint">流程与奖项依据 2024 财年三份原始文档整理：<code>年度颁奖盛典流程</code>、<code>年会上半场主持稿</code>、<code>年会下半场主持稿</code>。文档中未标注时长的环节按主持稿篇幅估算，均可在「流程编排」中直接调整；调整后的时长会随届次保留，成为下一年的固定模板。</p>' +
       '<div class="code" style="margin-top:12px">会前筹备（T-1）　14:00 起 · ' + (e.segments.prep || []).length + ' 个环节<br>主会场 · 颁奖盛典　08:30 起 · ' + (e.segments.main || []).length + ' 个环节<br>晚宴场 · 盛典之夜　18:00 起 · ' + (e.segments.night || []).length + ' 个环节<br>奖项矩阵　' + e.awards.length + ' 项（含 ' + e.awards.filter(function (a) { return a.cat === '抽奖'; }).length + ' 项抽奖）<br>筹备清单　' + e.tasks.length + ' 项 · 7 个分组</div></div>';
 
@@ -655,7 +778,7 @@
   function drawerTask(id) {
     var e = ed(); var t = findTask(e, id); if (!t) return '';
     var gs = TASK_GROUPS.map(function (g) { return '<option' + (g === t.g ? ' selected' : '') + '>' + g + '</option>'; }).join('');
-    var d = offDate(e.date, t.off);
+    var d = hasDate(e) ? offDate(e.date, t.off) : null;
     return '<div class="dw-head"><div><div class="dw-kicker">筹备 · ' + esc(t.g) + '</div><div class="dw-title">' + esc(t.t) + '</div></div>' +
       '<button class="btn btn-sm btn-ghost" data-act="close-drawer" type="button">✕</button></div>' +
       '<div class="dw-body">' +
@@ -663,7 +786,7 @@
       '<div class="frow"><div class="field"><label>分组</label><select class="sel" data-tf="g">' + gs + '</select></div>' +
       '<div class="field"><label>负责人</label><input class="inp" data-tf="owner" value="' + esc(t.owner || '') + '"></div></div>' +
       '<div class="field"><label>截止日（相对盛典日 T-0 的天数，负数=会前）</label><input class="inp" type="number" data-tf="off" value="' + (+t.off || 0) + '"></div>' +
-      '<div class="hint" id="dwTaskDate" style="margin:-8px 0 16px">截止 ' + fmtYMD(d) + ' ' + weekName(d) + ' · ' + offTag(t.off) + '</div>' +
+      '<div class="hint" id="dwTaskDate" style="margin:-8px 0 16px">' + (d ? '截止 ' + fmtYMD(d) + ' ' + weekName(d) + ' · ' + offTag(t.off) : '截止日待定档期后自动生成') + '</div>' +
       '<div class="field"><label>状态</label>' + statusCtl('task-st', t.st, TASK_ST, ['todo', 'doing', 'done', 'blocked'], t.id) + '</div>' +
       '</div>' +
       '<div class="dw-foot"><button class="btn btn-danger btn-sm" data-act="task-del" data-id="' + t.id + '" type="button">删除事项</button>' +
@@ -687,10 +810,35 @@
       '<button class="btn btn-sm btn-primary" data-act="close-drawer" type="button">完成</button></div>';
   }
 
+  /* —— 定档抽屉：日期是第一件事 —— */
+  function drawerTbd() {
+    var e = ed();
+    var cur = hasDate(e) ? e.date : '';
+    var cands = comingSaturdays(4);
+    var quick = cands.map(function (d) {
+      var iso = fmtISO(d), dn = daysFromNow(d);
+      return '<button class="chip' + (cur === iso ? ' on' : '') + '" data-act="tbd-quick" data-date="' + iso + '" type="button">' + fmtMD(d) + ' ' + weekName(d) + '<b>' + dn + ' 天后</b></button>';
+    }).join('');
+    var curInfo = cur
+      ? '当前档期　' + fmtYMD(dpart(cur)) + ' ' + weekName(dpart(cur)) + '　·　' + (daysFromNow(cur) >= 0 ? '距今 ' + daysFromNow(cur) + ' 天' : '已过 ' + (-daysFromNow(cur)) + ' 天')
+      : '当前尚未定档';
+    return '<div class="dw-head"><div><div class="dw-kicker">第一步 · 定档期</div><div class="dw-title">先把日子定下来</div></div>' +
+      '<button class="btn btn-sm btn-ghost" data-act="close-drawer" type="button">✕</button></div>' +
+      '<div class="dw-body">' +
+      '<p class="hint" style="margin:0 0 4px">档期是整张台面的「零刻度」：' + e.tasks.length + ' 项筹备的截止日、' + e.milestones.length + ' 个倒排节点、' + e.stages.length + ' 个阶段的日期，都从这一天往前推。</p>' +
+      '<div class="tbd-big"><div class="tbd-seal">盛 典 日</div>' +
+      '<input class="inp" type="date" id="tbdDate" value="' + esc(cur) + '" aria-label="盛典日期"></div>' +
+      '<div class="hint" style="text-align:center;margin:-10px 0 16px;font-family:var(--mono)" id="tbdInfo">' + curInfo + '</div>' +
+      '<div class="field"><label>或者：最近四个周六（年会通常放周六）</label><div class="tbd-quick" style="justify-content:flex-start;margin-top:0">' + quick + '</div></div>' +
+      '<div class="hint">定档后无需手工排期 —— 筹备截止、里程碑、三个阶段的日期与倒计时会同时就位；之后再改期，也是全盘自动重算。</div>' +
+      '</div>' +
+      '<div class="dw-foot"><span class="dw-hint">选定即生效，随时可改</span><button class="btn btn-primary" data-act="tbd-save" type="button">定档</button></div>';
+  }
+
   function renderDrawer() {
     var box = $('drawer'), scrim = $('scrim'), d = ui.drawer;
     if (!d) { box.classList.remove('on'); scrim.classList.remove('on'); setTimeout(function () { if (!ui.drawer) box.innerHTML = ''; }, 340); return; }
-    var html = d.kind === 'seg' ? drawerSeg(d.id) : d.kind === 'award' ? drawerAward(d.id) : d.kind === 'task' ? drawerTask(d.id) : drawerEdition();
+    var html = d.kind === 'seg' ? drawerSeg(d.id) : d.kind === 'award' ? drawerAward(d.id) : d.kind === 'task' ? drawerTask(d.id) : d.kind === 'tbd' ? drawerTbd() : drawerEdition();
     if (!html) { ui.drawer = null; renderDrawer(); return; }
     box.innerHTML = html; box.classList.add('on'); scrim.classList.add('on');
     box.scrollTop = 0;
@@ -744,11 +892,22 @@
     if (ui.drawer && ui.drawer.kind === 'seg' && ui.drawer.id === id) renderDrawer();
   }
 
+  /* 定档 / 改期：一处改，全盘重算（筹备截止、里程碑、阶段日期、倒计时都跟着 e.date 走） */
+  function applyDate(iso, close) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso || ''))) return;
+    var e = ed();
+    if (e.archived) { toast('本届已归档，请先在「届次设置」里切回「筹备中」再改期'); return; }
+    e.date = iso; touch(); render();
+    if (close) closeDrawer(); else if (ui.drawer && ui.drawer.kind === 'tbd') renderDrawer();
+    var d = dpart(iso), n = daysFromNow(d);
+    toast('已定档 ' + fmtYMD(d) + ' ' + weekName(d) + ' · ' + (n === 0 ? '就是今天' : n > 0 ? '还有 ' + n + ' 天' : '已过 ' + (-n) + ' 天'));
+  }
+
   function newEdition() {
     var cur = ed();
-    var y = dpart(cur.date).getFullYear() + 1;
+    var y = (hasDate(cur) ? dpart(cur.date).getFullYear() : new Date().getFullYear()) + 1;
     var e = clone(cur);
-    e.id = uid('ed'); e.date = y + '-' + pad(dpart(cur.date).getMonth() + 1) + '-' + pad(dpart(cur.date).getDate());
+    e.id = uid('ed'); e.date = '';
     e.name = (y - 1) + ' 财年 · 新届次年度盛典'; e.short = (y - 1) + ' 财年 · 新届'; e.label = '干支待定'; e.archived = false; e.venue = '待定';
     e.stages.forEach(function (s) { (e.segments[s.id] || []).forEach(function (sg) { sg.id = uid('s'); sg.st = 'todo'; sg.anchor = ''; }); });
     e.awards.forEach(function (a) { a.id = uid('a'); a.st = 'todo'; });
@@ -756,7 +915,7 @@
     e.crew.forEach(function (g) { g.id = uid('c'); g.members.forEach(function (m) { m.id = uid('m'); }); });
     e.milestones.forEach(function (m) { m.id = uid('k'); m.st = 'todo'; });
     state.editions[e.id] = e; state.active = e.id; ui.edMenu = false; ui.view = 'dash'; ui.stage = e.stages[1] ? e.stages[1].id : e.stages[0].id;
-    touch(); render(); openDrawer({ kind: 'edition' }); toast('已创建新届次，可修改名称与日期');
+    touch(); render(); openDrawer({ kind: 'tbd' }); toast('新届次已建好 · 先定档期，其余自动倒排');
   }
 
   /* ---------- 导出 / 导入 ---------- */
@@ -872,6 +1031,7 @@
     e.awards.forEach(function (a) { out.push({ kind: '奖项', title: a.t, sub: (a.cat === '抽奖' ? '抽奖' : (a.venue === 'main' ? '主会场' : '晚宴场')) + ' · ' + a.cat, go: function () { ui.view = 'awards'; render(); openDrawer({ kind: 'award', id: a.id }); } }); });
     e.tasks.forEach(function (t) { out.push({ kind: '筹备', title: t.t, sub: t.g + ' · ' + t.owner, go: function () { ui.view = 'tasks'; render(); openDrawer({ kind: 'task', id: t.id }); } }); });
     e.crew.forEach(function (g) { g.members.forEach(function (m) { out.push({ kind: '人员', title: m.name, sub: g.g + ' · ' + m.role, go: function () { switchView('crew'); } }); }); });
+    e.milestones.forEach(function (m) { out.push({ kind: '节点', title: m.t, sub: offTag(m.off) + ' · ' + (m.owner || '待定'), go: function () { switchView('ms'); } }); });
     return out;
   }
   function flashSeg(id) {
@@ -879,8 +1039,8 @@
       var el = document.querySelector('.seg[data-id="' + id + '"]');
       if (!el) return;
       el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      el.style.background = 'rgba(201,165,92,.22)';
-      setTimeout(function () { el.style.background = ''; }, 1600);
+      el.classList.add('flash');
+      setTimeout(function () { el.classList.remove('flash'); }, 1500);
     }, 60);
   }
   function openPalette() {
@@ -924,8 +1084,39 @@
       case 'switch-ed': state.active = a.getAttribute('data-id'); ui.edMenu = false; ui.view = 'dash'; ui.awardFilter = 'all'; ui.taskFilter = 'all'; save(); render(); toast('已切换届次'); break;
       case 'new-ed': newEdition(); break;
       case 'goto-stage': ui.stage = a.getAttribute('data-stage'); switchView('flow'); break;
+      case 'goto-seg': ui.stage = a.getAttribute('data-stage'); ui.view = 'flow'; render(); if (id) flashSeg(id); break;
       case 'goto-task': ui.view = 'tasks'; render(); openDrawer({ kind: 'task', id: id }); break;
       case 'goto-ms': switchView('ms'); break;
+      /* —— 定档 —— */
+      case 'open-tbd': openDrawer({ kind: 'tbd' }); break;
+      case 'tbd-quick': applyDate(a.getAttribute('data-date'), true); break;
+      case 'tbd-save': {
+        var el0 = $('tbdDate'); var v0 = el0 ? el0.value : '';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(v0)) { toast('请先选择日期'); break; }
+        applyDate(v0, true);
+        break;
+      }
+      /* —— 一键完成 —— */
+      case 'task-quick': {
+        var eq = ed(), tq = findTask(eq, id); if (!tq) break;
+        tq.st = 'done'; touch(); render();
+        if (ui.drawer && ui.drawer.kind === 'task' && ui.drawer.id === id) renderDrawer();
+        var left0 = eq.tasks.filter(function (x) { return x.st !== 'done'; }).length;
+        toast('已完成 · 还剩 ' + left0 + ' 项待办');
+        break;
+      }
+      case 'seg-done': {
+        var sq = findSeg(ed(), id); if (!sq) break;
+        sq.seg.st = 'done'; touch(); render();
+        if (ui.drawer && ui.drawer.kind === 'seg' && ui.drawer.id === id) renderDrawer();
+        toast('已完成「' + sq.seg.t + '」');
+        break;
+      }
+      case 'ms-done': {
+        var mq = findMs(ed(), id); if (!mq) break;
+        mq.st = 'done'; touch(); render(); toast('节点已完成「' + mq.t + '」');
+        break;
+      }
       case 'stage': ui.stage = a.getAttribute('data-stage'); render(); break;
       case 'open-seg': openDrawer({ kind: 'seg', id: id }); break;
       case 'seg-st-cycle': e.stopPropagation(); cycleSeg(id); break;
@@ -1054,10 +1245,10 @@
       var k3 = el.getAttribute('data-tf'); var v3 = el.value;
       if (k3 === 'off') { v3 = parseInt(v3, 10); if (isNaN(v3)) return; v3 = Math.max(-365, Math.min(365, v3)); }
       tk[k3] = v3; touch(); render();
-      if (k3 === 'off') { var dEl = $('dwTaskDate'); if (dEl) { var d = offDate(e.date, v3); dEl.textContent = '截止 ' + fmtYMD(d) + ' ' + weekName(d) + ' · ' + offTag(v3); } }
+      if (k3 === 'off') { var dEl = $('dwTaskDate'); if (dEl) { if (hasDate(e)) { var d = offDate(e.date, v3); dEl.textContent = '截止 ' + fmtYMD(d) + ' ' + weekName(d) + ' · ' + offTag(v3); } else dEl.textContent = '截止日待定档期后自动生成'; } }
     } else if (ui.drawer.kind === 'edition' && el.hasAttribute('data-ef')) {
       var k4 = el.getAttribute('data-ef'); var v4 = el.value;
-      if (k4 === 'date') { if (!/^\d{4}-\d{2}-\d{2}$/.test(v4)) return; }
+      if (k4 === 'date') { if (v4 !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(v4)) return; }
       e[k4] = v4; touch(); render();
     }
   });
@@ -1073,6 +1264,11 @@
   /* 流程页：起始 / 截止时间、时长输入 */
   document.addEventListener('change', function (ev) {
     var el = ev.target;
+    /* 定档抽屉的日期选择：选定即生效（不用再点按钮） */
+    if (el.id === 'tbdDate') {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(el.value)) applyDate(el.value, false);
+      return;
+    }
     if (el.hasAttribute && el.hasAttribute('data-stage-field')) {
       var st = getStage(ed(), ui.stage), k = el.getAttribute('data-stage-field');
       if (!validTime(el.value)) { toast('请输入 HH:MM 格式的时间'); el.value = st[k]; return; }
