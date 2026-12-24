@@ -1,0 +1,1234 @@
+/* ============================================================
+ * 年会项目组 · 推进工作台 —— 应用逻辑
+ * 零依赖 · 本地优先 · 可选 GitHub 团队同步
+ * ============================================================ */
+(function () {
+  'use strict';
+
+  var LS_KEY = 'nhwb_v1';
+
+  var TYPE = {
+    '致辞': '#D9B36A', '颁奖': '#C2403F', '表演': '#A85D7A', '抽奖': '#E6C88C', '仪式': '#B5804A',
+    '筹备': '#8A8274', '内容': '#A2978A', '人员': '#9A8478', '技术': '#7C93A0', '彩排': '#8F7A5E',
+    '休息': '#6E625B', '串场': '#A38C7C'
+  };
+  var TASK_GROUPS = ['内容', '场地', '物料', '人员', '技术', '宣传', '彩排'];
+  var SEG_ST = { todo: '未开始', doing: '进行中', done: '已完成', risk: '风险' };
+  var AW_ST = { todo: '待确认', doing: '核对中', done: '已定稿', risk: '有风险' };
+  var TASK_ST = { todo: '待启动', doing: '进行中', done: '已完成', blocked: '阻塞' };
+  var AW_CATS = ['专业考', '特别奖', '教学技能', '续费', '进步率', '课时', '年度榜', '行政', '文化', '年度最佳', '服务贡献', '节目', '会务', '抽奖'];
+  var NAV = [
+    { v: 'dash', t: '指挥台', k: '1', i: 'dash' },
+    { v: 'flow', t: '流程编排', k: '2', i: 'flow' },
+    { v: 'awards', t: '奖项矩阵', k: '3', i: 'awards' },
+    { v: 'tasks', t: '筹备清单', k: '4', i: 'tasks' },
+    { v: 'crew', t: '人员分工', k: '5', i: 'crew' },
+    { v: 'ms', t: '倒排里程碑', k: '6', i: 'ms' },
+    { v: 'sync', t: '数据与协作', k: '7', i: 'sync' }
+  ];
+  var ICON = {
+    dash: '<rect x="3" y="3" width="7.5" height="7.5" rx="1.6"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.6"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.6"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.6"/>',
+    flow: '<path d="M8.5 6h12M8.5 12h12M8.5 18h12"/><circle cx="4" cy="6" r="1.1"/><circle cx="4" cy="12" r="1.1"/><circle cx="4" cy="18" r="1.1"/>',
+    awards: '<path d="M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M7 6H4.2a2 2 0 0 0 2.1 2.6M17 6h2.8a2 2 0 0 1-2.1 2.6"/><path d="M12 14v5M8 19.5h8"/>',
+    tasks: '<rect x="3" y="3" width="18" height="18" rx="4.5"/><path d="M8 12.2l2.8 2.8 5.2-5.8"/>',
+    crew: '<circle cx="9" cy="8.2" r="3.3"/><path d="M2.8 20c0-3.4 2.8-5.6 6.2-5.6s6.2 2.2 6.2 5.6"/><path d="M16.2 5.3a3.3 3.3 0 0 1 0 5.9M18 20c0-2.6-.9-4.3-2.7-5.2"/>',
+    ms: '<path d="M5.5 21V4M5.5 5h12l-2.2 4 2.2 4h-12"/>',
+    sync: '<path d="M20 12a8 8 0 0 0-14.3-4.2M4 12a8 8 0 0 0 14.3 4.2"/><path d="M4 4v4h4M20 20v-4h-4"/>'
+  };
+
+  var state = null;
+  var ui = { view: 'dash', stage: 'main', awardFilter: 'all', taskFilter: 'all', drawer: null, edMenu: false, palOpen: false, palSel: 0, palItems: [], drag: null };
+
+  /* ================= 工具 ================= */
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
+  function uid(p) { return (p || 'i') + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-3); }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function toMin(s) { var p = String(s || '00:00').split(':'); return (+p[0] || 0) * 60 + (+p[1] || 0); }
+  function toHHMM(m) { m = Math.round(m); var h = Math.floor(m / 60), mm = m % 60; if (h >= 24) h = h % 24; return pad(h) + ':' + pad(mm); }
+  function hdur(m) { m = Math.round(m); if (m < 60) return m + ' 分钟'; var h = Math.floor(m / 60), r = m % 60; return h + ' 小时' + (r ? ' ' + r + ' 分' : ''); }
+  function hdurShort(m) { m = Math.round(m); if (m < 60) return m + ' 分'; var h = Math.floor(m / 60), r = m % 60; return h + 'h' + (r ? ' ' + r + 'm' : ''); }
+  function dpart(s) { var p = String(s).split('-'); return new Date(+p[0], (+p[1] || 1) - 1, +p[2] || 1); }
+  function offDate(dateStr, off) { var d = dpart(dateStr); d.setDate(d.getDate() + (+off || 0)); return d; }
+  function fmtYMD(d) { return d.getFullYear() + '.' + pad(d.getMonth() + 1) + '.' + pad(d.getDate()); }
+  function fmtMD(d) { return pad(d.getMonth() + 1) + '.' + pad(d.getDate()); }
+  function fmtISO(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function weekName(d) { return '周' + '日一二三四五六'[d.getDay()]; }
+  function daysFromNow(d) {
+    var t = (typeof d === 'string') ? dpart(d) : d;
+    var n = new Date();
+    var a = new Date(n.getFullYear(), n.getMonth(), n.getDate());
+    return Math.round((new Date(t.getFullYear(), t.getMonth(), t.getDate()) - a) / 86400000);
+  }
+  function offTag(off) { off = +off || 0; if (off === 0) return 'D-Day'; return off < 0 ? 'D' + off : 'D+' + off; }
+  function validTime(s) { return /^([01]?\d|2[0-3]):[0-5]\d$/.test(String(s || '').trim()); }
+  function normTime(s) { var p = String(s).trim().split(':'); return pad(+p[0]) + ':' + p[1]; }
+  function icon(k) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' + ICON[k] + '</svg>'; }
+
+  function toast(msg) {
+    var box = $('toasts'); if (!box) return;
+    var el = document.createElement('div'); el.className = 'toast'; el.textContent = msg;
+    box.appendChild(el);
+    setTimeout(function () { el.style.transition = 'opacity .3s, transform .3s'; el.style.opacity = '0'; el.style.transform = 'translateY(8px)'; setTimeout(function () { el.remove(); }, 320); }, 2200);
+  }
+
+  /* ================= 种子数据 ================= */
+  function buildEdition(id, meta, allDone) {
+    var t = window.NH_TEMPLATE;
+    var stages = t.stages.map(function (s) { return clone(s); });
+    var segments = {};
+    t.stages.forEach(function (s) {
+      segments[s.id] = t.segments[s.id].map(function (x) {
+        var o = clone(x); o.id = uid('s'); o.st = allDone ? 'done' : x.st; return o;
+      });
+    });
+    return {
+      id: id, name: meta.name, short: meta.short, label: meta.label, date: meta.date, venue: meta.venue,
+      archived: !!meta.archived,
+      stages: stages, segments: segments,
+      awards: t.awards.map(function (x) { var o = clone(x); o.id = uid('a'); o.st = allDone ? 'done' : x.st; return o; }),
+      tasks: t.tasks.map(function (x) { var o = clone(x); o.id = uid('t'); o.st = allDone ? 'done' : x.st; return o; }),
+      crew: t.crew.map(function (g) { var o = clone(g); o.id = uid('c'); o.members = g.members.map(function (m) { var mm = clone(m); mm.id = uid('m'); return mm; }); return o; }),
+      milestones: t.milestones.map(function (x) { var o = clone(x); o.id = uid('k'); o.st = allDone ? 'done' : x.st; return o; })
+    };
+  }
+
+  function seed() {
+    var e27 = buildEdition('ed-2027', { name: '2026 财年 · 丁未羊年年度盛典', short: '2026 财年 · 羊年', label: '丁未 · 羊年', date: '2027-01-23', venue: '待定（酒店会场）', archived: false }, false);
+    var e24 = buildEdition('ed-2024', { name: '2024 财年 · 甲辰龙年年度盛典', short: '2024 财年 · 龙年', label: '甲辰 · 龙年', date: '2025-01-14', venue: '酒店会场', archived: true }, true);
+    return {
+      v: 1, active: e27.id, editions: (function () { var o = {}; o[e27.id] = e27; o[e24.id] = e24; return o; })(),
+      sync: { owner: '', repo: '', branch: 'main', path: 'data/gala.json', token: '', auto: false, sha: null, last: null, ok: null, at: null },
+      savedAt: Date.now()
+    };
+  }
+
+  function load() {
+    try {
+      var raw = localStorage.getItem(LS_KEY);
+      if (!raw) return null;
+      var o = JSON.parse(raw);
+      if (!o || !o.editions || !o.active || !o.editions[o.active]) return null;
+      o.sync = o.sync || { owner: '', repo: '', branch: 'main', path: 'data/gala.json', token: '', auto: false, sha: null, last: null };
+      return o;
+    } catch (e) { return null; }
+  }
+
+  function save() {
+    state.savedAt = Date.now();
+    try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (e) { }
+    updateSyncDot();
+  }
+  var pushTimer = null;
+  function touch() {
+    save();
+    var c = state.sync;
+    if (c.auto && c.owner && c.repo && c.token) {
+      clearTimeout(pushTimer);
+      pushTimer = setTimeout(function () { ghPush(true); }, 4000);
+    }
+  }
+
+  /* ================= 数据访问 ================= */
+  function ed() { return state.editions[state.active]; }
+  function getStage(e, id) { for (var i = 0; i < e.stages.length; i++) if (e.stages[i].id === id) return e.stages[i]; return e.stages[0]; }
+  function findSeg(e, id) {
+    for (var i = 0; i < e.stages.length; i++) {
+      var arr = e.segments[e.stages[i].id] || [];
+      for (var j = 0; j < arr.length; j++) if (arr[j].id === id) return { stage: e.stages[i], seg: arr[j], i: j };
+    }
+    return null;
+  }
+  function findAward(e, id) { for (var i = 0; i < e.awards.length; i++) if (e.awards[i].id === id) return e.awards[i]; return null; }
+  function findTask(e, id) { for (var i = 0; i < e.tasks.length; i++) if (e.tasks[i].id === id) return e.tasks[i]; return null; }
+  function findMs(e, id) { for (var i = 0; i < e.milestones.length; i++) if (e.milestones[i].id === id) return e.milestones[i]; return null; }
+
+  function schedule(e, stageId) {
+    var st = getStage(e, stageId), segs = e.segments[stageId] || [];
+    var t = toMin(st.start), out = [], conflict = false;
+    segs.forEach(function (sg, i) {
+      var start = t;
+      if (sg.anchor && validTime(sg.anchor)) {
+        var a = toMin(sg.anchor);
+        if (a < t) conflict = true;
+        start = a;
+      }
+      var end = start + (+sg.dur || 0);
+      out.push({ seg: sg, start: start, end: end, idx: i + 1 });
+      t = end;
+    });
+    var limit = toMin(st.limit);
+    return { rows: out, start: toMin(st.start), end: t, total: t - toMin(st.start), limit: limit, over: t > limit, conflict: conflict };
+  }
+
+  function dueInfo(e, off, st) {
+    var d = offDate(e.date, off), dn = daysFromNow(d);
+    var label, over = false;
+    if (e.archived) { label = fmtMD(d); }
+    else if (dn < 0 && st !== 'done') { label = '逾期 ' + (-dn) + ' 天'; over = true; }
+    else if (dn === 0 && st !== 'done') { label = '今天'; }
+    else { label = offTag(off); }
+    return { date: d, label: label, dn: dn, over: over };
+  }
+
+  /* ================= 侧栏 ================= */
+  function editionMenuHTML() {
+    var ids = Object.keys(state.editions);
+    ids.sort(function (a, b) { return state.editions[b].date < state.editions[a].date ? -1 : 1; });
+    var h = ids.map(function (id) {
+      var e = state.editions[id], on = id === state.active;
+      return '<div class="ed-item ' + (on ? 'on' : '') + '" data-act="switch-ed" data-id="' + id + '">' +
+        '<div><div class="t">' + esc(e.short || e.name) + '</div><small>' + fmtYMD(dpart(e.date)) + ' · ' + (e.archived ? '已归档' : '筹备中') + '</small></div>' +
+        (on ? '<span class="tick">当前</span>' : '') + '</div>';
+    }).join('');
+    h += '<div class="ed-item ed-new" data-act="new-ed">＋ 新建届次（复制当前流程）</div>';
+    return h;
+  }
+
+  function renderSide() {
+    var e = ed();
+    $('edName').textContent = e.short || e.name;
+    $('edMenu').innerHTML = editionMenuHTML();
+    $('edMenu').classList.toggle('on', !!ui.edMenu);
+    $('edBtn').classList.toggle('open', !!ui.edMenu);
+
+    var counts = {};
+    var segsTotal = 0, segDone = 0;
+    e.stages.forEach(function (s) { (e.segments[s.id] || []).forEach(function (x) { segsTotal++; if (x.st === 'done') segDone++; }); });
+    var pend = e.tasks.filter(function (t) { return t.st === 'todo' || t.st === 'doing'; }).length;
+    var blocked = e.tasks.filter(function (t) { return t.st === 'blocked'; }).length;
+    var awPend = e.awards.filter(function (a) { return a.st !== 'done'; }).length;
+    counts.flow = { n: segsTotal - segDone > 0 ? (segsTotal - segDone) : 0, warn: false };
+    counts.tasks = { n: pend + blocked, warn: blocked > 0 };
+    counts.awards = { n: awPend, warn: false };
+
+    $('nav').innerHTML = NAV.map(function (n) {
+      var c = counts[n.v];
+      var badge = '';
+      if (c && c.n > 0) badge = '<span class="nav-badge' + (c.warn ? ' warn' : '') + '">' + c.n + '</span>';
+      else badge = '<span class="nav-k">' + n.k + '</span>';
+      return '<button class="nav-item' + (ui.view === n.v ? ' on' : '') + '" data-act="nav" data-view="' + n.v + '">' + icon(n.i) + '<span>' + n.t + '</span>' + badge + '</button>';
+    }).join('');
+  }
+
+  function updateSyncDot() {
+    var dot = $('syncDot'), txt = $('syncText'); if (!dot) return;
+    var c = state.sync;
+    var connected = !!(c.owner && c.repo && c.token);
+    dot.className = 'dot' + (connected ? (c.ok === false ? ' bad' : '') : ' off');
+    if (!connected) txt.textContent = '已保存至本机';
+    else if (c.ok === false) txt.textContent = '同步异常 · 点此查看';
+    else txt.textContent = '已连接 · ' + c.repo;
+  }
+
+  /* ================= 视图：指挥台 ================= */
+  function wuxingSVG() {
+    return '<svg width="176" height="176" viewBox="0 0 160 160" fill="none" aria-hidden="true">' +
+      '<circle cx="80" cy="80" r="63" stroke="rgba(228,204,150,.13)" stroke-width="1" stroke-dasharray="1 5"/>' +
+      '<path d="M25.7 93.5 A56 56 0 0 1 64.6 26.2" stroke="#C2403F" stroke-width="1.6" stroke-linecap="round"/>' +
+      '<path d="M95.4 26.2 A56 56 0 0 1 134.3 93.5" stroke="#C9A55C" stroke-width="1.6" stroke-linecap="round"/>' +
+      '<path d="M118.9 120.3 A56 56 0 0 1 41.1 120.3" stroke="rgba(232,216,188,.32)" stroke-width="1.2" stroke-dasharray="3 4" stroke-linecap="round"/>' +
+      '<text x="34" y="58" font-size="9" fill="#D98A82" font-family="Songti SC,serif" text-anchor="middle">生</text>' +
+      '<text x="126" y="58" font-size="9" fill="#D9B36A" font-family="Songti SC,serif" text-anchor="middle">生</text>' +
+      '<text x="80" y="141" font-size="9" fill="rgba(232,216,188,.5)" font-family="Songti SC,serif" text-anchor="middle" letter-spacing="2">克</text>' +
+      '<circle cx="80" cy="24" r="15" fill="#2A2118" stroke="#D9B36A" stroke-width="1.2"/><text x="80" y="28.5" font-size="12.5" fill="#F3DCAB" font-family="Songti SC,serif" text-anchor="middle">土</text>' +
+      '<circle cx="31.5" cy="108" r="15" fill="#2A1214" stroke="#C2403F" stroke-width="1.2"/><text x="31.5" y="112.5" font-size="12.5" fill="#F0B9B4" font-family="Songti SC,serif" text-anchor="middle">火</text>' +
+      '<circle cx="128.5" cy="108" r="15" fill="#26221C" stroke="#EFE6D2" stroke-width="1.2"/><text x="128.5" y="112.5" font-size="12.5" fill="#F4EDE0" font-family="Songti SC,serif" text-anchor="middle">金</text>' +
+      '<circle cx="80" cy="80" r="23" fill="rgba(18,12,10,.92)" stroke="rgba(228,204,150,.35)" stroke-width="1"/>' +
+      '<text x="80" y="78" font-size="19" fill="#F7F0E2" font-family="Songti SC,serif" text-anchor="middle">未</text>' +
+      '<text x="80" y="93" font-size="8.5" fill="#C9A55C" font-family="Songti SC,serif" text-anchor="middle" letter-spacing="1">土 · 通关</text>' +
+      '</svg>';
+  }
+
+  function viewDash() {
+    var e = ed();
+    var dn = e.archived ? null : daysFromNow(e.date);
+    var wd = weekName(dpart(e.date));
+    var groups = e.stages.map(function (s) {
+      var sc = schedule(e, s.id);
+      var done = sc.rows.filter(function (r) { return r.seg.st === 'done'; }).length;
+      return { def: s, sc: sc, done: done, total: sc.rows.length };
+    });
+    var segAll = 0, segDone = 0;
+    groups.forEach(function (g) { segAll += g.total; segDone += g.done; });
+    var tDone = e.tasks.filter(function (t) { return t.st === 'done'; }).length;
+    var awDone = e.awards.filter(function (a) { return a.st === 'done'; }).length;
+    var overdue = e.tasks.filter(function (t) { return t.st !== 'done' && t.st !== 'blocked' && daysFromNow(offDate(e.date, t.off)) < 0 && !e.archived; });
+    var risks = [];
+    groups.forEach(function (g) {
+      g.sc.rows.forEach(function (r) { if (r.seg.st === 'risk') risks.push({ t: r.seg.t, m: g.def.name + ' · 标记为风险' }); });
+      if (g.sc.over) risks.push({ t: g.def.name + ' 超出截止 ' + g.def.limit, m: '当前预计结束 ' + toHHMM(g.sc.end) });
+      if (g.sc.conflict) risks.push({ t: g.def.name + ' 存在时间锚点冲突', m: '锚定时间早于上一环节结束' });
+    });
+    e.tasks.filter(function (t) { return t.st === 'blocked'; }).forEach(function (t) { risks.push({ t: t.t, m: '筹备阻塞 · ' + t.owner }); });
+    e.awards.filter(function (a) { return a.st === 'risk'; }).forEach(function (a) { risks.push({ t: a.t, m: '奖项有风险' }); });
+
+    /* hero */
+    var cd;
+    if (e.archived || (dn !== null && dn < -1)) {
+      cd = '<div class="cd-label">' + esc(e.label) + '</div><div class="cd-num small">已归档</div><div class="cd-note">' + fmtYMD(dpart(e.date)) + ' · 素材与流程留存</div>';
+    } else if (dn > 0) {
+      cd = '<div class="cd-label">距盛典还有</div><div class="cd-row"><div class="cd-num">' + dn + '</div><div class="cd-unit">天</div></div><div class="cd-note">' + fmtYMD(dpart(e.date)) + ' · ' + wd + '</div>';
+    } else if (dn === 0) {
+      cd = '<div class="cd-label">' + esc(e.label) + '</div><div class="cd-num small">今日 · 盛典</div><div class="cd-note">' + fmtYMD(dpart(e.date)) + ' · ' + wd + '</div>';
+    } else {
+      cd = '<div class="cd-label">' + esc(e.label) + '</div><div class="cd-num small">已举办</div><div class="cd-note">' + fmtYMD(dpart(e.date)) + ' · ' + (-dn) + ' 天前</div>';
+    }
+
+    var hero = '<section class="hero">' +
+      '<div class="hero-mark">' + esc(isGoat ? '未' : '年') + '</div>' +
+      '<div class="hero-inner">' +
+      '<div><div class="eyebrow">' + esc(e.label || '') + ' · ' + esc(String(e.short || e.name).split('·')[0].trim()) + '</div>' +
+      '<h1 class="hero-title">年度颁奖盛典</h1>' +
+      '<p class="hero-sub">年会项目组 · 工作推进平台　｜　流程固定化 · 分工到人 · 节点倒排</p>' +
+      '<div class="hero-meta"><span>' + fmtYMD(dpart(e.date)) + ' ' + wd + '</span><span class="sep"></span><span>' + esc(e.venue || '场地待定') + '</span><span class="sep"></span><span>' + e.stages.length + ' 个阶段 · ' + segAll + ' 个环节</span></div>' +
+      '</div><div class="cd">' + cd + '</div></div></section>';
+
+    var pSeg = segAll ? Math.round(segDone / segAll * 100) : 0;
+    var pTask = e.tasks.length ? Math.round(tDone / e.tasks.length * 100) : 0;
+    var pAw = e.awards.length ? Math.round(awDone / e.awards.length * 100) : 0;
+    var kpis = '<div class="kpis">' +
+      '<div class="kpi"><div class="kpi-label">流程进度<span>环节</span></div><div class="kpi-val">' + segDone + '<small>/ ' + segAll + '</small></div><div class="kpi-sub">完成率 ' + pSeg + '%</div><span class="bar"><i style="width:' + pSeg + '%"></i></span></div>' +
+      '<div class="kpi"><div class="kpi-label">筹备清单<span>事项</span></div><div class="kpi-val">' + tDone + '<small>/ ' + e.tasks.length + '</small></div><div class="kpi-sub">剩余 ' + (e.tasks.length - tDone) + ' 项待办</div><span class="bar gold"><i style="width:' + pTask + '%"></i></span></div>' +
+      '<div class="kpi"><div class="kpi-label">奖项定稿<span>奖项</span></div><div class="kpi-val">' + awDone + '<small>/ ' + e.awards.length + '</small></div><div class="kpi-sub">待确认 ' + (e.awards.length - awDone) + ' 项</div><span class="bar gold"><i style="width:' + pAw + '%"></i></span></div>' +
+      '<div class="kpi"><div class="kpi-label">逾期与风险<span>预警</span></div><div class="kpi-val' + (overdue.length + risks.length > 0 ? ' risk' : '') + '">' + (overdue.length + risks.length) + '<small>项</small></div><div class="kpi-sub">逾期 ' + overdue.length + ' · 风险 ' + risks.length + '</div><span class="bar"><i style="width:' + Math.min(100, (overdue.length + risks.length) * 12) + '%"></i></span></div>' +
+      '</div>';
+
+    /* 三线进度 */
+    var spHTML = groups.map(function (g, i) {
+      var d = offDate(e.date, g.def.dateOff);
+      var p = g.total ? Math.round(g.done / g.total * 100) : 0;
+      var overTxt = g.sc.over ? '<span class="over">超出截止 ' + g.def.limit + '</span>' : '截止 ' + g.def.limit;
+      return '<div class="sp" data-act="goto-stage" data-stage="' + g.def.id + '">' +
+        '<div class="sp-date">' + fmtMD(d) + '<b>' + weekName(d) + '</b></div>' +
+        '<div class="sp-main"><div class="sp-name">' + esc(g.def.name) + '<small>' + esc(g.def.sub || '') + '</small></div>' +
+        '<div class="sp-info"><span>' + offTag(g.def.dateOff) + ' · ' + toHHMM(g.sc.start) + ' – ' + toHHMM(g.sc.end) + ' · ' + hdur(g.sc.total) + ' · ' + g.total + ' 个环节</span>' + overTxt + '</div>' +
+        '<span class="bar" style="margin-top:8px"><i style="width:' + p + '%"></i></span></div>' +
+        '<div class="sp-pct">' + p + '%</div></div>';
+    }).join('');
+    var stagesCard = '<div class="card"><div class="sec-head"><h2 class="sec-title">三线进度</h2><span class="sec-meta">点击进入流程编排 →</span></div>' + spHTML + '</div>';
+
+    /* 近期待办 */
+    var upcoming = e.tasks.filter(function (t) { return t.st !== 'done'; }).slice().sort(function (a, b) { return a.off - b.off; }).slice(0, 6);
+    var upHTML = upcoming.length ? upcoming.map(function (t) {
+      var di = dueInfo(e, t.off, t.st);
+      return '<div class="ri" data-act="goto-task" data-id="' + t.id + '">' +
+        '<span class="ri-due' + (di.over ? ' warn' : '') + '">' + di.label + '</span>' +
+        '<span class="st-dot ' + (t.st === 'doing' ? 'doing' : t.st === 'blocked' ? 'risk' : '') + '"></span>' +
+        '<span class="ri-title">' + esc(t.t) + '</span><span class="ri-owner">' + esc(t.owner) + '</span></div>';
+    }).join('') : '<div class="empty">筹备事项已全部完成。</div>';
+    var upCard = '<div class="card"><div class="sec-head"><h2 class="sec-title">近期待办</h2><span class="sec-meta">按截止日排序</span></div>' + upHTML +
+      '<div style="margin-top:12px"><button class="btn btn-sm btn-ghost" data-act="nav" data-view="tasks">查看全部 ' + e.tasks.length + ' 项筹备 →</button></div></div>';
+
+    /* 五行（羊年届次）/ 往届归档说明 */
+    var isGoat = /羊/.test(e.label || '') || /羊/.test(e.name || '');
+    var wx;
+    if (isGoat) {
+      wx = '<div class="card"><div class="sec-head"><h2 class="sec-title">羊年五行</h2><span class="sec-meta">丁未 · 未土通关</span></div>' +
+        '<div class="wx-ring">' + wuxingSVG() + '</div>' +
+        '<p class="wx-text"><b>火克金，得土通关。</b>暗红属火，白金属金，二色本相克；未羊属土，居中调和 —— 火生土、土生金，化克为生。以热情（火）耕耘，以厚土（土）承载，终成金果（金）。</p>' +
+        '<div class="wx-legend"><span><i class="wx-dot" style="background:#C2403F"></i>火 · 暗红</span><span><i class="wx-dot" style="background:#D9B36A"></i>土 · 未羊</span><span><i class="wx-dot" style="background:#EFE6D2"></i>金 · 白金</span></div>' +
+        '<div class="wx-src">2027 丁未年 · 纳音天河水 · 未为木库</div></div>';
+    } else {
+      wx = '<div class="card"><div class="sec-head"><h2 class="sec-title">往届归档</h2><span class="sec-meta">' + esc(e.label || '') + '</span></div>' +
+        '<p class="wx-text">本届已归档。三场流程、' + e.awards.length + ' 个奖项、' + e.tasks.length + ' 项筹备、人员分工与倒排节点全部原样保留，作为下一届的母版 —— 新建届次时会自动整套复制。</p>' +
+        '<div class="wx-src">' + fmtYMD(dpart(e.date)) + ' 举办 · 数据仅供查阅与复盘</div></div>';
+    }
+
+    /* 提醒 */
+    var alerts = '';
+    overdue.slice(0, 3).forEach(function (t) { alerts += '<div class="alert"><span>!</span><div><b>逾期</b>　' + esc(t.t) + '　<span style="opacity:.7">' + esc(t.owner) + '</span></div></div>'; });
+    risks.slice(0, 4).forEach(function (r) { alerts += '<div class="alert"><span>!</span><div><b>' + esc(r.t) + '</b><br><span style="opacity:.75;font-size:11.5px">' + esc(r.m) + '</span></div></div>'; });
+    if (!alerts) {
+      var pendAw = e.awards.filter(function (a) { return a.st !== 'done'; }).length;
+      alerts = (pendAw && !e.archived)
+        ? '<div class="alert ok"><span>·</span><div>当前无逾期与风险项。<br><span style="opacity:.75;font-size:11.5px">' + pendAw + ' 个奖项尚未定稿，名单与颁奖嘉宾待确认。</span></div></div>'
+        : '<div class="alert ok"><span>·</span><div>当前无逾期与风险项，按倒排节点推进即可。</div></div>';
+    }
+    var alertCard = '<div class="card"><div class="sec-head"><h2 class="sec-title">提醒</h2><span class="sec-meta">' + (overdue.length + risks.length) + ' 条</span></div>' + alerts + '</div>';
+
+    /* 里程碑 */
+    var msNodes = e.milestones.slice().sort(function (a, b) { return a.off - b.off; }).map(function (m) {
+      return '<div class="ms-node ' + m.st + '" data-act="goto-ms">' +
+        '<span class="ms-dot"></span><div class="ms-d">' + offTag(m.off) + '</div>' +
+        '<div class="ms-t">' + esc(m.t) + '</div><div class="ms-o">' + esc(m.owner) + ' · ' + fmtMD(offDate(e.date, m.off)) + '</div></div>';
+    }).join('');
+    var msCard = '<div class="card" style="margin-top:14px"><div class="sec-head"><h2 class="sec-title">倒排里程碑</h2><span class="sec-meta">以盛典日为 T-0</span></div><div class="ms-strip">' + msNodes + '</div></div>';
+
+    return hero + kpis + '<div class="grid-2"><div class="stack">' + stagesCard + upCard + '</div><div class="stack">' + wx + alertCard + '</div></div>' + msCard;
+  }
+
+  /* ================= 视图：流程编排 ================= */
+  function viewFlow() {
+    var e = ed();
+    if (!e.segments[ui.stage]) ui.stage = e.stages[0].id;
+    var st = getStage(e, ui.stage);
+    var sc = schedule(e, ui.stage);
+
+    var tabs = e.stages.map(function (s) {
+      return '<button class="stage-tab' + (s.id === ui.stage ? ' on' : '') + '" data-act="stage" data-stage="' + s.id + '">' + esc(s.name) + '<small>' + esc(s.sub || '') + '</small></button>';
+    }).join('');
+
+    var meta = '<div class="stage-meta">' +
+      '<label>起始 <input class="tin" type="text" inputmode="numeric" data-stage-field="start" value="' + esc(st.start) + '" title="阶段开始时间 HH:MM"></label>' +
+      '<span>结束 <em class="' + (sc.over ? 'over' : '') + '">' + toHHMM(sc.end) + '</em></span>' +
+      '<span>时长 <em>' + hdur(sc.total) + '</em></span>' +
+      '<label>截止 <input class="tin" type="text" inputmode="numeric" data-stage-field="limit" value="' + esc(st.limit) + '" title="阶段最晚结束时间"></label>' +
+      '</div>';
+
+    var tl = sc.rows.filter(function (r) { return r.end > r.start; }).map(function (r) {
+      var c = TYPE[r.seg.type] || '#8A8274';
+      var flex = Math.max(0.4, r.end - r.start);
+      return '<div class="tl-seg" style="flex:' + flex + ';background:' + c + ';opacity:.82" title="' + toHHMM(r.start) + '–' + toHHMM(r.end) + '　' + esc(r.seg.t) + '（' + r.seg.dur + ' 分钟）"></div>';
+    }).join('');
+
+    var rows = sc.rows.map(function (r) {
+      var s = r.seg, c = TYPE[s.type] || '#8A8274';
+      return '<div class="seg" draggable="true" data-seg="' + s.id + '" data-act="open-seg" data-id="' + s.id + '" style="--c:' + c + '">' +
+        '<span class="seg-grip" title="拖动排序">⋮⋮</span>' +
+        '<span class="seg-idx">' + pad(r.idx) + '</span>' +
+        '<span class="seg-time"><b>' + toHHMM(r.start) + '</b><i>' + toHHMM(r.end) + '</i></span>' +
+        '<span class="seg-main"><span class="seg-title">' + esc(s.t) + '</span><span class="seg-note">' + esc(s.note || '—') + '</span></span>' +
+        '<span class="tag" style="color:' + c + ';border-color:' + c + '66;background:' + c + '1a">' + esc(s.type) + '</span>' +
+        '<span class="seg-owner" title="' + esc(s.co ? ('协办 / 颁奖：' + s.co) : '') + '">' + esc(s.owner || '待定') + '</span>' +
+        '<button class="st ' + s.st + '" data-act="seg-st-cycle" data-id="' + s.id + '" title="' + SEG_ST[s.st] + '，点击切换"></button>' +
+        '<span class="seg-dur"><input type="number" min="0" max="600" step="1" value="' + (+s.dur || 0) + '" data-dur="' + s.id + '" title="时长（分钟）">′</span>' +
+        '<span class="seg-ops"><button class="iop" data-act="seg-up" data-id="' + s.id + '" title="上移">↑</button><button class="iop" data-act="seg-down" data-id="' + s.id + '" title="下移">↓</button><button class="iop" data-act="seg-dup" data-id="' + s.id + '" title="复制">⧉</button><button class="iop danger" data-act="seg-del" data-id="' + s.id + '" title="删除">✕</button></span>' +
+        '</div>';
+    }).join('');
+
+    var warn = '';
+    if (sc.over) warn = '<div class="alert" style="margin-top:12px"><span>!</span><div><b>超出阶段截止时间</b>　预计 ' + toHHMM(sc.end) + ' 结束，晚于截止 ' + st.limit + '　—　请压缩时长或提前起始。</div></div>';
+    if (sc.conflict) warn += '<div class="alert" style="margin-top:12px"><span>!</span><div><b>时间锚点冲突</b>　有环节锁定的开始时间早于上一环节结束时间。</div></div>';
+
+    var head = '<div class="page-head"><div><div class="eyebrow">Program</div><h1 class="page-title">流程编排</h1>' +
+      '<p class="page-sub">改时长、调顺序、设锚点 —— 后续环节自动顺延；点开任一环节编辑负责人、状态与要点</p></div>' +
+      '<div class="head-actions"><button class="btn" data-act="print">打印流程单</button><button class="btn btn-primary" data-act="add-seg">＋ 新增环节</button></div></div>';
+
+    return head + '<div class="stage-bar"><div class="stage-tabs">' + tabs + '</div>' + meta + '</div>' +
+      '<div class="tl">' + tl + '</div>' + warn +
+      '<div class="flow-card"><div class="flow-head"><span></span><span>序号</span><span>时间</span><span>环节 / 要点</span><span>类型</span><span>负责人</span><span>状态</span><span>时长</span><span></span></div>' +
+      (rows || '<div class="empty">本阶段还没有环节，点击下方添加。</div>') +
+      '<div class="add-row" data-act="add-seg">＋ 添加环节</div></div>';
+  }
+
+  /* ================= 视图：奖项矩阵 ================= */
+  function viewAwards() {
+    var e = ed();
+    var f = ui.awardFilter;
+    var list = e.awards.filter(function (a) {
+      if (f === 'all') return true;
+      if (f === 'main' || f === 'night') return a.venue === f;
+      if (f === 'lot') return a.cat === '抽奖';
+      if (f === 'pend') return a.st !== 'done';
+      return true;
+    });
+    var totalDur = list.reduce(function (s, a) { return s + (+a.dur || 0); }, 0);
+    var done = e.awards.filter(function (a) { return a.st === 'done'; }).length;
+    var pend = e.awards.length - done;
+    var risky = e.awards.filter(function (a) { return a.st === 'risk'; }).length;
+    var chairs = {};
+    e.awards.forEach(function (a) { String(a.guests || '').split(/[、,，\/]/).forEach(function (g) { g = g.trim(); if (g && g !== '—' && g.length <= 5) chairs[g] = 1; }); });
+
+    var chips = [['all', '全部', e.awards.length], ['main', '主会场', e.awards.filter(function (a) { return a.venue === 'main'; }).length], ['night', '晚宴场', e.awards.filter(function (a) { return a.venue === 'night'; }).length], ['lot', '抽奖', e.awards.filter(function (a) { return a.cat === '抽奖'; }).length], ['pend', '待确认', e.awards.filter(function (a) { return a.st !== 'done'; }).length]]
+      .map(function (c) { return '<button class="chip' + (f === c[0] ? ' on' : '') + '" data-act="award-filter" data-f="' + c[0] + '">' + c[1] + '<b>' + c[2] + '</b></button>'; }).join('');
+
+    var rows = list.map(function (a) {
+      var v = a.cat === '抽奖' ? '<span class="venue-pill v-lot">抽奖</span>' : (a.venue === 'main' ? '<span class="venue-pill v-main">主会场</span>' : '<span class="venue-pill v-night">晚宴场</span>');
+      var dotCls = a.st === 'done' ? 'done' : a.st === 'doing' ? 'doing' : a.st === 'risk' ? 'risk' : '';
+      return '<tr data-act="open-award" data-id="' + a.id + '">' +
+        '<td class="tt">' + esc(a.t) + '</td><td class="dim">' + esc(a.cat) + '</td><td>' + v + '</td>' +
+        '<td class="dim">' + esc(a.slots || '—') + '</td><td class="dim">' + esc(a.guests || '—') + '</td>' +
+        '<td class="mono">' + (+a.dur ? a.dur + '′' : '—') + '</td>' +
+        '<td><span class="st-dot ' + dotCls + '"></span> <span class="dim" style="margin-left:4px">' + AW_ST[a.st] + '</span></td></tr>';
+    }).join('');
+
+    var head = '<div class="page-head"><div><div class="eyebrow">Awards</div><h1 class="page-title">奖项矩阵</h1>' +
+      '<p class="page-sub">一个奖项一行：名额、颁奖嘉宾、计划时长、定稿状态 —— 与流程环节里的颁奖段落一一对应</p></div></div>';
+
+    var stats = '<div class="stats-row">' +
+      '<div class="kpi"><div class="kpi-label">奖项总数</div><div class="kpi-val">' + e.awards.length + '<small>项</small></div><div class="kpi-sub">主会场 ' + e.awards.filter(function (a) { return a.venue === 'main'; }).length + ' · 晚宴场 ' + e.awards.filter(function (a) { return a.venue === 'night'; }).length + '</div></div>' +
+      '<div class="kpi"><div class="kpi-label">已定稿</div><div class="kpi-val">' + done + '<small>/ ' + e.awards.length + '</small></div><div class="kpi-sub">待确认 ' + pend + ' 项</div><span class="bar gold"><i style="width:' + Math.round(done / (e.awards.length || 1) * 100) + '%"></i></span></div>' +
+      '<div class="kpi"><div class="kpi-label">当前筛选时长</div><div class="kpi-val">' + hdur(totalDur) + '</div><div class="kpi-sub">' + list.length + ' 个奖项的计划用时</div></div>' +
+      '<div class="kpi"><div class="kpi-label">颁奖嘉宾</div><div class="kpi-val">' + Object.keys(chairs).length + '<small>人</small></div><div class="kpi-sub">' + (risky ? ('<span style="color:#F08C81">' + risky + ' 项有风险</span>') : '按奖项逐一对接') + '</div></div>' +
+      '</div>';
+
+    return head + stats + '<div class="filters">' + chips + '</div>' +
+      '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>奖项</th><th>类别</th><th>场次</th><th>名额</th><th>颁奖嘉宾</th><th>时长</th><th>状态</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="7"><div class="empty">没有符合条件的奖项。</div></td></tr>') + '</tbody></table></div>';
+  }
+
+  /* ================= 视图：筹备清单 ================= */
+  function viewTasks() {
+    var e = ed();
+    var f = ui.taskFilter;
+    var list = e.tasks.filter(function (t) { return f === 'all' || t.g === f; });
+    var done = e.tasks.filter(function (t) { return t.st === 'done'; }).length;
+    var doing = e.tasks.filter(function (t) { return t.st === 'doing'; }).length;
+    var blocked = e.tasks.filter(function (t) { return t.st === 'blocked'; }).length;
+    var todo = e.tasks.length - done - doing - blocked;
+
+    var chips = [['all', '全部', e.tasks.length]].concat(TASK_GROUPS.map(function (g) { return [g, g, e.tasks.filter(function (t) { return t.g === g; }).length]; }))
+      .map(function (c) { return '<button class="chip' + (f === c[0] ? ' on' : '') + '" data-act="task-filter" data-f="' + c[0] + '">' + c[1] + '<b>' + c[2] + '</b></button>'; }).join('');
+
+    var cols = [{ k: 'todo', t: '待启动' }, { k: 'doing', t: '进行中' }, { k: 'done', t: '已完成' }, { k: 'blocked', t: '阻塞' }];
+    var kanban = cols.map(function (c) {
+      var items = list.filter(function (t) { return t.st === c.k; });
+      var cards = items.map(function (t) {
+        var di = dueInfo(e, t.off, t.st);
+        return '<div class="kcard" draggable="true" data-task="' + t.id + '" data-act="open-task" data-id="' + t.id + '">' +
+          '<div class="kcard-top"><span class="kg">' + esc(t.g) + '</span><span class="kdue' + (di.over ? ' over' : '') + '">' + di.label + '</span></div>' +
+          '<div class="kcard-t">' + esc(t.t) + '</div>' +
+          '<div class="kcard-f"><span>' + esc(t.owner) + '</span><span class="kdue-badge">' + fmtMD(di.date) + '</span></div></div>';
+      }).join('');
+      var dot = c.k === 'doing' ? 'doing' : c.k === 'done' ? 'done' : c.k === 'blocked' ? 'risk' : '';
+      return '<div class="kcol' + (c.k === 'done' ? '' : '') + '" data-col="' + c.k + '">' +
+        '<div class="kcol-head"><span class="kl"><span class="st-dot ' + dot + '"></span>' + c.t + '</span><b>' + items.length + '</b></div>' +
+        '<div class="kcol-hint">' + (c.k === 'blocked' ? '被卡住的事项拖到这里，总览会亮红灯' : c.k === 'done' ? '已完成自动从待办中移出' : '拖动卡片切换状态') + '</div>' +
+        (cards || '<div class="kcol-empty">— 暂无 —</div>') + '</div>';
+    }).join('');
+
+    var pct = e.tasks.length ? Math.round(done / e.tasks.length * 100) : 0;
+    var head = '<div class="page-head"><div><div class="eyebrow">Checklist</div><h1 class="page-title">筹备清单</h1>' +
+      '<p class="page-sub">把每年重复的会前动作固定成清单：谁负责、什么时候截止（以盛典日倒推），拖到对应列即可更新状态</p></div>' +
+      '<div class="head-actions"><button class="btn btn-primary" data-act="add-task">＋ 新增事项</button></div></div>';
+
+    var strip = '<div class="card" style="margin-bottom:14px;padding:16px 20px"><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:9px">' +
+      '<div style="font-size:12.5px;color:var(--ivory-2)">已完成 <b style="font-family:var(--mono);color:#FBF3E3;font-weight:500">' + done + '</b> / ' + e.tasks.length + '　·　进行中 ' + doing + '　·　待启动 ' + todo + '　·　阻塞 ' + blocked + '</div>' +
+      '<div style="font-family:var(--mono);font-size:12px;color:var(--gold-2)">' + pct + '%</div></div><span class="bar gold"><i style="width:' + pct + '%"></i></span></div>';
+
+    return head + strip + '<div class="filters">' + chips + '</div><div class="kanban" id="kanban">' + kanban + '</div>';
+  }
+
+  /* ================= 视图：人员分工 ================= */
+  function viewCrew() {
+    var e = ed();
+    var cards = e.crew.map(function (g) {
+      var members = g.members.map(function (m) {
+        return '<div class="crew-m">' +
+          '<span class="avatar">' + esc((m.name || '·').trim().charAt(0)) + '</span>' +
+          '<input class="gin cm-name" data-crew="mname" data-gid="' + g.id + '" data-mid="' + m.id + '" value="' + esc(m.name) + '" placeholder="姓名">' +
+          '<input class="gin cm-role" data-crew="mrole" data-gid="' + g.id + '" data-mid="' + m.id + '" value="' + esc(m.role) + '" placeholder="职责">' +
+          '<button class="iop danger" data-act="del-member" data-gid="' + g.id + '" data-mid="' + m.id + '" title="移除">✕</button></div>';
+      }).join('');
+      return '<div class="crew-card">' +
+        '<div class="crew-h"><input class="gin crew-g" style="flex:1;min-width:0" data-crew="g" data-gid="' + g.id + '" value="' + esc(g.g) + '"><span class="crew-n">' + g.members.length + ' 人</span></div>' +
+        '<input class="gin crew-duty" data-crew="duty" data-gid="' + g.id + '" value="' + esc(g.duty) + '">' +
+        '<div>' + members + '</div>' +
+        '<button class="crew-add" data-act="add-member" data-gid="' + g.id + '">＋ 添加成员</button></div>';
+    }).join('');
+
+    var head = '<div class="page-head"><div><div class="eyebrow">Crew</div><h1 class="page-title">人员分工</h1>' +
+      '<p class="page-sub">统筹、主持、礼仪、技术、宣传、校区联络 —— 直接点文字即可修改，分组即责任人清单</p></div>' +
+      '<div class="head-actions"><button class="btn" data-act="add-group">＋ 新增组别</button></div></div>';
+
+    return head + '<div class="crew-grid">' + cards + '</div>';
+  }
+
+  /* ================= 视图：倒排里程碑 ================= */
+  function viewMs() {
+    var e = ed();
+    var list = e.milestones.slice().sort(function (a, b) { return a.off - b.off; });
+    var items = list.map(function (m) {
+      var d = offDate(e.date, m.off);
+      var isToday = !e.archived && daysFromNow(d) === 0;
+      return '<div class="vms-item ' + m.st + '">' +
+        '<div class="vms-d">' + fmtYMD(d) + '<b>' + offTag(m.off) + '</b>' + (isToday ? '<span class="vms-today">今天</span>' : '') + '</div>' +
+        '<button class="vms-dot" data-act="ms-cycle" data-id="' + m.id + '" title="' + ({ todo: '待启动', doing: '进行中', done: '已完成', risk: '风险' }[m.st] || '') + '，点击切换"></button>' +
+        '<div class="vms-body"><input class="gin vms-t" data-ms="t" data-id="' + m.id + '" value="' + esc(m.t) + '">' +
+        '<input class="gin vms-o" data-ms="owner" data-id="' + m.id + '" value="' + esc(m.owner) + '"></div>' +
+        '<button class="iop danger" data-act="ms-del" data-id="' + m.id + '" title="删除">✕</button></div>';
+    }).join('');
+
+    var head = '<div class="page-head"><div><div class="eyebrow">Milestones</div><h1 class="page-title">倒排里程碑</h1>' +
+      '<p class="page-sub">以盛典日为 T-0 向前倒排；改届次日期，所有节点与筹备截止日自动重算</p></div>' +
+      '<div class="head-actions"><button class="btn btn-primary" data-act="add-ms">＋ 新增节点</button></div></div>';
+
+    return head + '<div class="card"><div class="sec-head"><h2 class="sec-title">' + esc(e.label) + ' · ' + fmtYMD(dpart(e.date)) + '</h2><span class="sec-meta">' + e.milestones.length + ' 个节点</span></div><div class="vms">' + (items || '<div class="empty">暂无里程碑。</div>') + '</div></div>';
+  }
+
+  /* ================= 视图：数据与协作 ================= */
+  function viewSync() {
+    var e = ed();
+    var c = state.sync;
+    var bytes = 0; try { bytes = new Blob([JSON.stringify(state)]).size; } catch (err) { }
+    var head = '<div class="page-head"><div><div class="eyebrow">Data & Team</div><h1 class="page-title">数据与协作</h1>' +
+      '<p class="page-sub">默认保存在本机浏览器；需要多人共用同一份进度时，连接一个 GitHub 仓库作为共享数据文件</p></div></div>';
+
+    var c1 = '<div class="card"><div class="sec-head"><h2 class="sec-title">数据与备份</h2><span class="sec-meta">' + (bytes / 1024).toFixed(1) + ' KB</span></div>' +
+      '<p class="hint" style="margin-bottom:14px">当前届次「' + esc(e.name) + '」的数据随每次修改即时写入本机浏览器（localStorage）。换设备、清缓存前请导出快照。</p>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">' +
+      '<button class="btn btn-primary" data-act="export">导出快照 JSON</button>' +
+      '<button class="btn" data-act="import">导入快照</button>' +
+      '<button class="btn" data-act="edit-edition">编辑本届信息</button>' +
+      '<button class="btn btn-danger" data-act="reset-edition">重置本届为模板</button>' +
+      '</div>' +
+      '<div class="code">存储位置　浏览器 localStorage · nhwb_v1<br>届次数量　' + Object.keys(state.editions).length + ' 个<br>最近保存　' + (state.savedAt ? new Date(state.savedAt).toLocaleString('zh-CN') : '—') + '</div>' +
+      '<input type="file" id="importFile" accept="application/json,.json" style="display:none">' +
+      '</div>';
+
+    var c2 = '<div class="card"><div class="sec-head"><h2 class="sec-title">团队同步 · GitHub</h2><span class="sec-meta">可选</span></div>' +
+      '<p class="hint" style="margin-bottom:14px">把工作台数据存进一个仓库的 JSON 文件：同事打开同一网址 → 点「拉取」即得最新进度；各自修改后「推送」合并。需填写拥有该仓库写权限的 Fine-grained Token（仅保存在本机）。</p>' +
+      '<div class="frow" style="margin-bottom:0">' +
+      '<div class="field"><label>仓库所有者 OWNER</label><input class="inp" id="syOwner" value="' + esc(c.owner) + '" placeholder="例如 Echo-csj"></div>' +
+      '<div class="field"><label>仓库名 REPO</label><input class="inp" id="syRepo" value="' + esc(c.repo) + '" placeholder="例如 annual-gala"></div></div>' +
+      '<div class="frow-3 frow" style="margin-bottom:0">' +
+      '<div class="field"><label>分支</label><input class="inp" id="syBranch" value="' + esc(c.branch) + '" placeholder="main"></div>' +
+      '<div class="field"><label>文件路径</label><input class="inp" id="syPath" value="' + esc(c.path) + '" placeholder="data/gala.json"></div>' +
+      '<div class="field"><label>自动推送</label><div class="seg-ctl"><button data-act="sy-auto" data-v="1" class="' + (c.auto ? 'on' : '') + '">开启</button><button data-act="sy-auto" data-v="0" class="' + (!c.auto ? 'on' : '') + '">关闭</button></div></div></div>' +
+      '<div class="field"><label>访问令牌 TOKEN</label><input class="inp" id="syToken" type="password" value="' + esc(c.token) + '" placeholder="github_pat_… 或 gho_…" autocomplete="off"></div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+      '<button class="btn btn-primary" data-act="gh-pull">拉取远端</button>' +
+      '<button class="btn" data-act="gh-push">推送到远端</button>' +
+      '</div>' +
+      '<div class="status-row" id="syStatus"><span class="dot ' + (c.owner && c.repo && c.token ? (c.ok === false ? 'bad' : '') : 'off') + '"></span>' +
+      (c.owner && c.repo && c.token ? (c.ok === false ? '连接异常，请检查仓库与令牌权限' : '已连接 · ' + esc(c.owner) + '/' + esc(c.repo)) : '未连接 · 当前仅本机保存') +
+      (c.last ? ' · 上次同步 ' + new Date(c.last).toLocaleString('zh-CN') : '') + '</div>' +
+      '<p class="hint" style="margin-top:12px">冲突保护：推送前会比对远端版本，若同事已先推送，会提示先「拉取」再改，避免互相覆盖。</p>' +
+      '</div>';
+
+    var c3 = '<div class="card"><div class="sec-head"><h2 class="sec-title">快捷键</h2><span class="sec-meta">高效操作</span></div>' +
+      '<div class="klist">' +
+      '<div><span class="kbd">⌘ K</span>全局搜索（环节 / 奖项 / 筹备 / 人员）<span>Ctrl+K 同效</span></div>' +
+      '<div><span class="kbd">⌘ 1–7</span>快速切换模块<span>对应侧栏顺序</span></div>' +
+      '<div><span class="kbd">N</span>在流程编排中新增环节<span>仅流程页生效</span></div>' +
+      '<div><span class="kbd">Esc</span>关闭抽屉 / 搜索面板<span></span></div>' +
+      '<div><span class="kbd">拖动</span>流程行可拖动排序；看板卡片可拖动换列<span></span></div>' +
+      '</div></div>';
+
+    var c4 = '<div class="card"><div class="sec-head"><h2 class="sec-title">模板说明</h2><span class="sec-meta">v1.0</span></div>' +
+      '<p class="hint">流程与奖项依据 2024 财年三份原始文档整理：<code>年度颁奖盛典流程</code>、<code>年会上半场主持稿</code>、<code>年会下半场主持稿</code>。文档中未标注时长的环节按主持稿篇幅估算，均可在「流程编排」中直接调整；调整后的时长会随届次保留，成为下一年的固定模板。</p>' +
+      '<div class="code" style="margin-top:12px">会前筹备（T-1）　14:00 起 · ' + (e.segments.prep || []).length + ' 个环节<br>主会场 · 颁奖盛典　08:30 起 · ' + (e.segments.main || []).length + ' 个环节<br>晚宴场 · 盛典之夜　18:00 起 · ' + (e.segments.night || []).length + ' 个环节<br>奖项矩阵　' + e.awards.length + ' 项（含 ' + e.awards.filter(function (a) { return a.cat === '抽奖'; }).length + ' 项抽奖）<br>筹备清单　' + e.tasks.length + ' 项 · 7 个分组</div></div>';
+
+    return head + '<div class="sync-grid"><div class="stack">' + c1 + c3 + '</div><div class="stack">' + c2 + c4 + '</div></div>';
+  }
+
+  /* ================= 抽屉 ================= */
+  function statusCtl(act, cur, map, order, id) {
+    return '<div class="seg-ctl">' + order.map(function (k) {
+      return '<button class="' + (cur === k ? 'on' : '') + '" data-act="' + act + '" data-v="' + k + '" data-id="' + esc(id) + '" type="button">' + map[k] + '</button>';
+    }).join('') + '</div>';
+  }
+
+  function drawerSeg(id) {
+    var e = ed(); var f = findSeg(e, id); if (!f) return '';
+    var s = f.seg, st = f.stage; var sc = schedule(e, st.id); var row = null;
+    sc.rows.forEach(function (r) { if (r.seg.id === id) row = r; });
+    var opts = Object.keys(TYPE).map(function (t) { return '<option' + (t === s.type ? ' selected' : '') + '>' + t + '</option>'; }).join('');
+    return '<div class="dw-head"><div><div class="dw-kicker">环节 · ' + esc(st.name) + '</div><div class="dw-title" id="dwTitle">' + esc(s.t) + '</div></div>' +
+      '<button class="btn btn-sm btn-ghost" data-act="close-drawer" type="button">✕</button></div>' +
+      '<div class="dw-body">' +
+      '<div class="field"><label>环节名称</label><input class="inp" data-f="t" value="' + esc(s.t) + '"></div>' +
+      '<div class="frow"><div class="field"><label>类型</label><select class="sel" data-f="type">' + opts + '</select></div>' +
+      '<div class="field"><label>时长（分钟）</label><input class="inp" type="number" min="0" max="600" data-f="dur" value="' + (+s.dur || 0) + '"></div></div>' +
+      '<div class="field"><label>负责人</label><input class="inp" data-f="owner" value="' + esc(s.owner || '') + '" placeholder="谁对这一段负责"></div>' +
+      '<div class="field"><label>协办 / 颁奖嘉宾</label><input class="inp" data-f="co" value="' + esc(s.co || '') + '" placeholder="配合人员、颁奖人"></div>' +
+      '<div class="field"><label>状态</label>' + statusCtl('seg-st', s.st, SEG_ST, ['todo', 'doing', 'done', 'risk'], s.id) + '</div>' +
+      '<div class="field"><label>时间锚点（留空 = 自动顺延）</label><input class="inp" data-f="anchor" value="' + esc(s.anchor || '') + '" placeholder="HH:MM，例如 10:00"></div>' +
+      '<div class="hint" id="dwTime" style="margin:-6px 0 16px">' + (row ? toHHMM(row.start) + ' – ' + toHHMM(row.end) + ' · 位于 ' + esc(st.name) + ' 第 ' + row.idx + ' 位' : '') + '</div>' +
+      '<div class="field"><label>要点 / 备注</label><textarea class="txa" data-f="note" placeholder="主持词要点、名单顺序、物料提醒…">' + esc(s.note || '') + '</textarea></div>' +
+      '</div>' +
+      '<div class="dw-foot"><button class="btn btn-danger btn-sm" data-act="seg-del" data-id="' + s.id + '" type="button">删除环节</button>' +
+      '<div style="display:flex;gap:6px"><button class="btn btn-sm" data-act="seg-up" data-id="' + s.id + '" type="button">↑ 上移</button><button class="btn btn-sm" data-act="seg-down" data-id="' + s.id + '" type="button">↓ 下移</button><button class="btn btn-sm" data-act="seg-dup" data-id="' + s.id + '" type="button">复制</button></div></div>';
+  }
+
+  function drawerAward(id) {
+    var e = ed(); var a = findAward(e, id); if (!a) return '';
+    var cats = AW_CATS.map(function (c) { return '<option' + (c === a.cat ? ' selected' : '') + '>' + c + '</option>'; }).join('');
+    return '<div class="dw-head"><div><div class="dw-kicker">奖项 · ' + esc(a.cat) + '</div><div class="dw-title">' + esc(a.t) + '</div></div>' +
+      '<button class="btn btn-sm btn-ghost" data-act="close-drawer" type="button">✕</button></div>' +
+      '<div class="dw-body">' +
+      '<div class="field"><label>奖项名称</label><input class="inp" data-af="t" value="' + esc(a.t) + '"></div>' +
+      '<div class="frow"><div class="field"><label>类别</label><select class="sel" data-af="cat">' + cats + '</select></div>' +
+      '<div class="field"><label>场次</label><select class="sel" data-af="venue"><option value="main"' + (a.venue === 'main' ? ' selected' : '') + '>主会场</option><option value="night"' + (a.venue === 'night' ? ' selected' : '') + '>晚宴场</option></select></div></div>' +
+      '<div class="frow"><div class="field"><label>名额</label><input class="inp" data-af="slots" value="' + esc(a.slots || '') + '" placeholder="如 3 人 / 5 学科"></div>' +
+      '<div class="field"><label>计划时长（分钟）</label><input class="inp" type="number" min="0" max="300" data-af="dur" value="' + (+a.dur || 0) + '"></div></div>' +
+      '<div class="field"><label>颁奖嘉宾</label><input class="inp" data-af="guests" value="' + esc(a.guests || '') + '" placeholder="多名用顿号分隔"></div>' +
+      '<div class="field"><label>定稿状态</label>' + statusCtl('award-st', a.st, AW_ST, ['todo', 'doing', 'done', 'risk'], a.id) + '</div>' +
+      '<div class="field"><label>颁发方式 / 备注</label><textarea class="txa" data-af="note">' + esc(a.note || '') + '</textarea></div>' +
+      '</div>' +
+      '<div class="dw-foot"><button class="btn btn-danger btn-sm" data-act="award-del" data-id="' + a.id + '" type="button">删除奖项</button>' +
+      '<button class="btn btn-sm" data-act="close-drawer" type="button">完成</button></div>';
+  }
+
+  function drawerTask(id) {
+    var e = ed(); var t = findTask(e, id); if (!t) return '';
+    var gs = TASK_GROUPS.map(function (g) { return '<option' + (g === t.g ? ' selected' : '') + '>' + g + '</option>'; }).join('');
+    var d = offDate(e.date, t.off);
+    return '<div class="dw-head"><div><div class="dw-kicker">筹备 · ' + esc(t.g) + '</div><div class="dw-title">' + esc(t.t) + '</div></div>' +
+      '<button class="btn btn-sm btn-ghost" data-act="close-drawer" type="button">✕</button></div>' +
+      '<div class="dw-body">' +
+      '<div class="field"><label>事项</label><input class="inp" data-tf="t" value="' + esc(t.t) + '"></div>' +
+      '<div class="frow"><div class="field"><label>分组</label><select class="sel" data-tf="g">' + gs + '</select></div>' +
+      '<div class="field"><label>负责人</label><input class="inp" data-tf="owner" value="' + esc(t.owner || '') + '"></div></div>' +
+      '<div class="field"><label>截止日（相对盛典日 T-0 的天数，负数=会前）</label><input class="inp" type="number" data-tf="off" value="' + (+t.off || 0) + '"></div>' +
+      '<div class="hint" id="dwTaskDate" style="margin:-8px 0 16px">截止 ' + fmtYMD(d) + ' ' + weekName(d) + ' · ' + offTag(t.off) + '</div>' +
+      '<div class="field"><label>状态</label>' + statusCtl('task-st', t.st, TASK_ST, ['todo', 'doing', 'done', 'blocked'], t.id) + '</div>' +
+      '</div>' +
+      '<div class="dw-foot"><button class="btn btn-danger btn-sm" data-act="task-del" data-id="' + t.id + '" type="button">删除事项</button>' +
+      '<button class="btn btn-sm" data-act="close-drawer" type="button">完成</button></div>';
+  }
+
+  function drawerEdition() {
+    var e = ed();
+    return '<div class="dw-head"><div><div class="dw-kicker">届次设置</div><div class="dw-title">' + esc(e.name) + '</div></div>' +
+      '<button class="btn btn-sm btn-ghost" data-act="close-drawer" type="button">✕</button></div>' +
+      '<div class="dw-body">' +
+      '<div class="field"><label>届次全称</label><input class="inp" data-ef="name" value="' + esc(e.name) + '"></div>' +
+      '<div class="frow"><div class="field"><label>侧栏简称</label><input class="inp" data-ef="short" value="' + esc(e.short || '') + '"></div>' +
+      '<div class="field"><label>干支标签</label><input class="inp" data-ef="label" value="' + esc(e.label || '') + '" placeholder="如 丁未 · 羊年"></div></div>' +
+      '<div class="frow"><div class="field"><label>盛典日期</label><input class="inp" type="date" data-ef="date" value="' + esc(e.date) + '"></div>' +
+      '<div class="field"><label>场地</label><input class="inp" data-ef="venue" value="' + esc(e.venue || '') + '"></div></div>' +
+      '<div class="hint" style="margin:-6px 0 16px">修改日期后，筹备清单截止日、倒排里程碑、倒计时全部按新日期重算。</div>' +
+      '<div class="field"><label>归档状态</label><div class="seg-ctl"><button data-act="ed-archived" data-v="0" class="' + (!e.archived ? 'on' : '') + '" type="button">筹备中</button><button data-act="ed-archived" data-v="1" class="' + (e.archived ? 'on' : '') + '" type="button">已归档</button></div></div>' +
+      '</div>' +
+      '<div class="dw-foot"><button class="btn btn-danger btn-sm" data-act="del-edition" type="button">删除本届</button>' +
+      '<button class="btn btn-sm btn-primary" data-act="close-drawer" type="button">完成</button></div>';
+  }
+
+  function renderDrawer() {
+    var box = $('drawer'), scrim = $('scrim'), d = ui.drawer;
+    if (!d) { box.classList.remove('on'); scrim.classList.remove('on'); setTimeout(function () { if (!ui.drawer) box.innerHTML = ''; }, 340); return; }
+    var html = d.kind === 'seg' ? drawerSeg(d.id) : d.kind === 'award' ? drawerAward(d.id) : d.kind === 'task' ? drawerTask(d.id) : drawerEdition();
+    if (!html) { ui.drawer = null; renderDrawer(); return; }
+    box.innerHTML = html; box.classList.add('on'); scrim.classList.add('on');
+    box.scrollTop = 0;
+    var body = box.querySelector('.dw-body'); if (body) body.scrollTop = 0;
+  }
+  function openDrawer(d) { ui.drawer = d; renderDrawer(); }
+  function closeDrawer() { ui.drawer = null; renderDrawer(); }
+
+  /* ================= 渲染入口 ================= */
+  function render() {
+    renderSide();
+    var el = $('view'), v = ui.view;
+    var html = v === 'dash' ? viewDash() : v === 'flow' ? viewFlow() : v === 'awards' ? viewAwards() : v === 'tasks' ? viewTasks() : v === 'crew' ? viewCrew() : v === 'ms' ? viewMs() : viewSync();
+    el.innerHTML = '<div class="page">' + html + '</div>';
+  }
+  function renderView() { renderSide(); render(); }
+
+  /* ================= 操作 ================= */
+  function switchView(v) { ui.view = v; ui.edMenu = false; window.scrollTo({ top: 0, behavior: 'smooth' }); render(); }
+
+  function addSeg(stageId) {
+    var e = ed();
+    var arr = e.segments[stageId];
+    var sg = { id: uid('s'), t: '新环节', type: '筹备', dur: 5, owner: '', co: '', st: 'todo', note: '' };
+    arr.push(sg); touch(); render();
+    openDrawer({ kind: 'seg', id: sg.id });
+    setTimeout(function () { var i = $('drawer').querySelector('[data-f="t"]'); if (i) { i.focus(); i.select(); } }, 360);
+  }
+
+  function reorder(list, id, dir) {
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) {
+      var j = i + dir; if (j < 0 || j >= list.length) return false;
+      var tmp = list[i]; list[i] = list[j]; list[j] = tmp; return true;
+    }
+    return false;
+  }
+  function moveTo(list, dragId, targetId, after) {
+    var di = -1, ti = -1;
+    list.forEach(function (x, i) { if (x.id === dragId) di = i; if (x.id === targetId) ti = i; });
+    if (di < 0 || ti < 0 || di === ti) return;
+    var item = list.splice(di, 1)[0];
+    ti = -1; list.forEach(function (x, i) { if (x.id === targetId) ti = i; });
+    list.splice(after ? ti + 1 : ti, 0, item);
+  }
+
+  function cycleSeg(id) {
+    var f = findSeg(ed(), id); if (!f) return;
+    var order = ['todo', 'doing', 'done', 'risk'];
+    f.seg.st = order[(order.indexOf(f.seg.st) + 1) % order.length];
+    touch(); render();
+    if (ui.drawer && ui.drawer.kind === 'seg' && ui.drawer.id === id) renderDrawer();
+  }
+
+  function newEdition() {
+    var cur = ed();
+    var y = dpart(cur.date).getFullYear() + 1;
+    var e = clone(cur);
+    e.id = uid('ed'); e.date = y + '-' + pad(dpart(cur.date).getMonth() + 1) + '-' + pad(dpart(cur.date).getDate());
+    e.name = (y - 1) + ' 财年 · 新届次年度盛典'; e.short = (y - 1) + ' 财年 · 新届'; e.label = '干支待定'; e.archived = false; e.venue = '待定';
+    e.stages.forEach(function (s) { (e.segments[s.id] || []).forEach(function (sg) { sg.id = uid('s'); sg.st = 'todo'; sg.anchor = ''; }); });
+    e.awards.forEach(function (a) { a.id = uid('a'); a.st = 'todo'; });
+    e.tasks.forEach(function (t) { t.id = uid('t'); t.st = 'todo'; });
+    e.crew.forEach(function (g) { g.id = uid('c'); g.members.forEach(function (m) { m.id = uid('m'); }); });
+    e.milestones.forEach(function (m) { m.id = uid('k'); m.st = 'todo'; });
+    state.editions[e.id] = e; state.active = e.id; ui.edMenu = false; ui.view = 'dash'; ui.stage = e.stages[1] ? e.stages[1].id : e.stages[0].id;
+    touch(); render(); openDrawer({ kind: 'edition' }); toast('已创建新届次，可修改名称与日期');
+  }
+
+  /* ---------- 导出 / 导入 ---------- */
+  function exportObj() { var o = clone(state); o.sync = clone(o.sync); o.sync.token = ''; return o; }
+  function doExport() {
+    var blob = new Blob([JSON.stringify(exportObj(), null, 2)], { type: 'application/json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'nianhui-workbench-' + fmtISO(new Date()) + '.json';
+    document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 400);
+    toast('已导出快照（不含访问令牌）');
+  }
+  function doImport(file) {
+    var r = new FileReader();
+    r.onload = function () {
+      try {
+        var o = JSON.parse(r.result);
+        if (!o || !o.editions || !o.active) throw new Error('bad');
+        var token = state.sync.token;
+        state = o; state.sync = state.sync || {}; state.sync.token = token;
+        save(); if (!state.editions[state.active]) state.active = Object.keys(state.editions)[0];
+        ui.view = 'dash'; render(); toast('已导入快照');
+      } catch (err) { toast('导入失败：文件不是有效的工作台快照'); }
+    };
+    r.readAsText(file);
+  }
+
+  /* ---------- GitHub 同步 ---------- */
+  function b64enc(str) { return btoa(unescape(encodeURIComponent(str))); }
+  function b64dec(b64) { return decodeURIComponent(Array.prototype.map.call(atob(String(b64).replace(/\s/g, '')), function (c) { return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2); }).join('')); }
+  function ghCfg() { return state.sync; }
+  function ghHeaders() { var c = ghCfg(); return { 'Authorization': 'Bearer ' + c.token, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' }; }
+  function ghContentUrl() { var c = ghCfg(); return 'https://api.github.com/repos/' + encodeURIComponent(c.owner) + '/' + encodeURIComponent(c.repo) + '/contents/' + String(c.path || 'data/gala.json').split('/').map(encodeURIComponent).join('/'); }
+  function ghCheck() {
+    var c = ghCfg();
+    if (!c.owner || !c.repo || !c.token) { toast('请先填写仓库所有者、仓库名与访问令牌'); return false; }
+    return true;
+  }
+  function syncStatusUI(ok, msg) {
+    state.sync.ok = ok === false ? false : true;
+    save();
+    var row = $('syStatus'); if (row) {
+      row.innerHTML = '<span class="dot ' + (ok === false ? 'bad' : '') + '"></span>' + esc(msg || ('已连接 · ' + state.sync.owner + '/' + state.sync.repo)) + (state.sync.last ? ' · 上次同步 ' + new Date(state.sync.last).toLocaleString('zh-CN') : '');
+    }
+  }
+
+  function ghPull(silent) {
+    if (!ghCheck()) return;
+    var c = ghCfg();
+    syncStatusUI(true, '正在拉取…');
+    fetch(ghContentUrl() + '?ref=' + encodeURIComponent(c.branch || 'main') + '&t=' + Date.now(), { headers: ghHeaders(), cache: 'no-store' })
+      .then(function (r) { if (r.status === 404) { syncStatusUI(false, '远端暂无数据文件，可直接推送'); if (!silent) toast('远端暂无数据文件，可直接「推送到远端」'); return null; } if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) {
+        if (!j) return;
+        var o = JSON.parse(b64dec(j.content));
+        if (!o || !o.editions || !o.active) throw new Error('数据格式不符');
+        var token = state.sync.token, auto = state.sync.auto, owner = state.sync.owner, repo = state.sync.repo, branch = state.sync.branch, path = state.sync.path;
+        state = o;
+        state.sync = { owner: owner, repo: repo, branch: branch, path: path, token: token, auto: auto, sha: j.sha, last: Date.now(), ok: true };
+        save(); render(); renderDrawer();
+        if (!silent) toast('已拉取远端最新进度');
+      })
+      .catch(function (err) { state.sync.ok = false; save(); syncStatusUI(false, '拉取失败：' + err.message + '（请检查仓库 / 分支 / 令牌权限）'); if (!silent) toast('拉取失败：' + err.message); });
+  }
+
+  var pushing = false;
+  function ghPush(silent) {
+    if (!ghCheck()) { return; }
+    if (pushing) return;
+    var c = ghCfg();
+    pushing = true;
+    syncStatusUI(true, '正在推送…');
+    fetch(ghContentUrl() + '?ref=' + encodeURIComponent(c.branch || 'main') + '&t=' + Date.now(), { headers: ghHeaders(), cache: 'no-store' })
+      .then(function (r) { if (r.status === 404) return null; if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) {
+        var remoteSha = j ? j.sha : null;
+        if (j && c.sha && remoteSha !== c.sha) {
+          pushing = false;
+          throw new Error('CONFLICT');
+        }
+        var body = { message: 'update gala workbench ' + new Date().toISOString(), content: b64enc(JSON.stringify(exportObj())), branch: c.branch || 'main' };
+        if (remoteSha) body.sha = remoteSha;
+        return fetch(ghContentUrl(), { method: 'PUT', headers: ghHeaders(), body: JSON.stringify(body) }).then(function (r2) {
+          if (!r2.ok) return r2.text().then(function (t) { throw new Error('HTTP ' + r2.status); });
+          return r2.json();
+        });
+      })
+      .then(function (res) {
+        if (!res) return;
+        pushing = false;
+        state.sync.sha = res.content.sha; state.sync.last = Date.now(); state.sync.ok = true;
+        save(); syncStatusUI(true, '已连接 · ' + state.sync.owner + '/' + state.sync.repo);
+        if (!silent) toast('已推送到远端，同事拉取即可看到');
+      })
+      .catch(function (err) {
+        pushing = false;
+        if (err.message === 'CONFLICT') { toast('远端已有同事的更新，请先「拉取远端」再修改'); syncStatusUI(true, '远端有更新 · 请先拉取'); return; }
+        state.sync.ok = false; save();
+        syncStatusUI(false, '推送失败：' + err.message);
+        toast('推送失败：' + err.message);
+      });
+  }
+
+  /* ================= 搜索面板 ================= */
+  function buildIndex() {
+    var e = ed(), out = [];
+    NAV.forEach(function (n) { out.push({ kind: '页面', title: n.t, sub: '跳转模块', go: function () { switchView(n.v); } }); });
+    e.stages.forEach(function (st) {
+      (e.segments[st.id] || []).forEach(function (sg) {
+        out.push({ kind: '环节', title: sg.t, sub: st.name + ' · ' + (sg.owner || '待定'), go: function () { ui.view = 'flow'; ui.stage = st.id; render(); flashSeg(sg.id); } });
+      });
+    });
+    e.awards.forEach(function (a) { out.push({ kind: '奖项', title: a.t, sub: (a.cat === '抽奖' ? '抽奖' : (a.venue === 'main' ? '主会场' : '晚宴场')) + ' · ' + a.cat, go: function () { ui.view = 'awards'; render(); openDrawer({ kind: 'award', id: a.id }); } }); });
+    e.tasks.forEach(function (t) { out.push({ kind: '筹备', title: t.t, sub: t.g + ' · ' + t.owner, go: function () { ui.view = 'tasks'; render(); openDrawer({ kind: 'task', id: t.id }); } }); });
+    e.crew.forEach(function (g) { g.members.forEach(function (m) { out.push({ kind: '人员', title: m.name, sub: g.g + ' · ' + m.role, go: function () { switchView('crew'); } }); }); });
+    return out;
+  }
+  function flashSeg(id) {
+    setTimeout(function () {
+      var el = document.querySelector('.seg[data-id="' + id + '"]');
+      if (!el) return;
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      el.style.background = 'rgba(201,165,92,.22)';
+      setTimeout(function () { el.style.background = ''; }, 1600);
+    }, 60);
+  }
+  function openPalette() {
+    ui.palOpen = true; ui.palSel = 0; ui.palItems = buildIndex();
+    $('palette').classList.add('on'); $('palInput').value = ''; renderPal();
+    setTimeout(function () { $('palInput').focus(); }, 30);
+  }
+  function closePalette() { ui.palOpen = false; $('palette').classList.remove('on'); }
+  function renderPal() {
+    var q = $('palInput').value.trim().toLowerCase();
+    var items = ui.palItems.filter(function (it) { return !q || (it.title + ' ' + it.sub + ' ' + it.kind).toLowerCase().indexOf(q) >= 0; }).slice(0, 40);
+    if (ui.palSel >= items.length) ui.palSel = 0;
+    $('palRes').innerHTML = items.length ? items.map(function (it, i) {
+      return '<div class="pal-item' + (i === ui.palSel ? ' sel' : '') + '" data-pal="' + ui.palItems.indexOf(it) + '"><span class="pal-type">' + it.kind + '</span><span>' + esc(it.title) + '</span><span class="pal-sub">' + esc(it.sub) + '</span></div>';
+    }).join('') : '<div class="pal-empty">没有找到匹配的环节、奖项、事项或人员</div>';
+    ui.palShown = items;
+  }
+  function runPal(idx) {
+    var it = ui.palItems[idx]; if (!it) return;
+    closePalette(); it.go();
+  }
+
+  /* ================= 事件委托 ================= */
+  document.addEventListener('click', function (e) {
+    var target = e.target;
+    if (target.closest('input,textarea,select')) return;
+    var a = target.closest('[data-act]');
+    if (!a) {
+      if (ui.edMenu && !target.closest('.ed-wrap')) { ui.edMenu = false; renderSide(); }
+      if (ui.palOpen && !target.closest('.pal')) closePalette();
+      return;
+    }
+    var act = a.getAttribute('data-act');
+    var id = a.getAttribute('data-id');
+
+    if (act !== 'edition-toggle' && ui.edMenu && !target.closest('.ed-wrap')) { ui.edMenu = false; renderSide(); }
+
+    switch (act) {
+      case 'nav': switchView(a.getAttribute('data-view')); break;
+      case 'edition-toggle': ui.edMenu = !ui.edMenu; renderSide(); break;
+      case 'switch-ed': state.active = a.getAttribute('data-id'); ui.edMenu = false; ui.view = 'dash'; ui.awardFilter = 'all'; ui.taskFilter = 'all'; save(); render(); toast('已切换届次'); break;
+      case 'new-ed': newEdition(); break;
+      case 'goto-stage': ui.stage = a.getAttribute('data-stage'); switchView('flow'); break;
+      case 'goto-task': ui.view = 'tasks'; render(); openDrawer({ kind: 'task', id: id }); break;
+      case 'goto-ms': switchView('ms'); break;
+      case 'stage': ui.stage = a.getAttribute('data-stage'); render(); break;
+      case 'open-seg': openDrawer({ kind: 'seg', id: id }); break;
+      case 'seg-st-cycle': e.stopPropagation(); cycleSeg(id); break;
+      case 'seg-up': {
+        var e1 = ed(); var f1 = findSeg(e1, id); if (f1) {
+          if (reorder(e1.segments[f1.stage.id], id, -1)) { touch(); render(); if (ui.drawer) renderDrawer(); }
+          else toast('已在首位');
+        } break;
+      }
+      case 'seg-down': {
+        var e2 = ed(); var f2 = findSeg(e2, id); if (f2) {
+          if (reorder(e2.segments[f2.stage.id], id, 1)) { touch(); render(); if (ui.drawer) renderDrawer(); }
+          else toast('已在末位');
+        } break;
+      }
+      case 'seg-dup': {
+        var e3 = ed(); var f3 = findSeg(e3, id); if (f3) {
+          var cp = clone(f3.seg); cp.id = uid('s'); cp.t = cp.t + '（副本）'; cp.anchor = ''; cp.st = 'todo';
+          e3.segments[f3.stage.id].splice(f3.i + 1, 0, cp); touch(); render(); toast('已复制环节');
+        } break;
+      }
+      case 'seg-del': {
+        var e4 = ed(); var f4 = findSeg(e4, id); if (f4) {
+          if (!window.confirm('删除环节「' + f4.seg.t + '」？后续环节会自动前移。')) break;
+          e4.segments[f4.stage.id].splice(f4.i, 1); touch(); if (ui.drawer) closeDrawer(); render(); toast('已删除');
+        } break;
+      }
+      case 'seg-st': {
+        var f5 = findSeg(ed(), id); if (f5 && ui.drawer) { f5.seg.st = a.getAttribute('data-v'); touch(); render(); renderDrawer(); }
+        break;
+      }
+      case 'add-seg': addSeg(ui.stage); break;
+      case 'award-filter': ui.awardFilter = a.getAttribute('data-f'); render(); break;
+      case 'open-award': openDrawer({ kind: 'award', id: id }); break;
+      case 'award-st': { var aw = findAward(ed(), id); if (aw) { aw.st = a.getAttribute('data-v'); touch(); render(); renderDrawer(); } break; }
+      case 'award-del': {
+        var e6 = ed(); if (!window.confirm('删除该奖项？')) break;
+        e6.awards = e6.awards.filter(function (x) { return x.id !== id; }); touch(); closeDrawer(); render(); toast('已删除奖项'); break;
+      }
+      case 'task-filter': ui.taskFilter = a.getAttribute('data-f'); render(); break;
+      case 'open-task': openDrawer({ kind: 'task', id: id }); break;
+      case 'task-st': { var tk = findTask(ed(), id); if (tk) { tk.st = a.getAttribute('data-v'); touch(); render(); renderDrawer(); } break; }
+      case 'task-del': {
+        var e7 = ed(); if (!window.confirm('删除该筹备事项？')) break;
+        e7.tasks = e7.tasks.filter(function (x) { return x.id !== id; }); touch(); closeDrawer(); render(); toast('已删除事项'); break;
+      }
+      case 'add-task': {
+        var t = { id: uid('t'), t: '新筹备事项', g: ui.taskFilter !== 'all' ? ui.taskFilter : '内容', owner: '', off: -7, st: 'todo' };
+        ed().tasks.push(t); touch(); render(); openDrawer({ kind: 'task', id: t.id });
+        setTimeout(function () { var i = $('drawer').querySelector('[data-tf="t"]'); if (i) { i.focus(); i.select(); } }, 360);
+        break;
+      }
+      case 'add-member': {
+        var gid = a.getAttribute('data-gid'); var g = ed().crew.filter(function (x) { return x.id === gid; })[0];
+        if (g) { g.members.push({ id: uid('m'), name: '新成员', role: '职责待定' }); touch(); render(); }
+        break;
+      }
+      case 'del-member': {
+        var gid2 = a.getAttribute('data-gid'), mid = a.getAttribute('data-mid');
+        var g2 = ed().crew.filter(function (x) { return x.id === gid2; })[0];
+        if (g2) { g2.members = g2.members.filter(function (m) { return m.id !== mid; }); touch(); render(); }
+        break;
+      }
+      case 'add-group': {
+        ed().crew.push({ id: uid('c'), g: '新组别', duty: '职责说明', members: [] }); touch(); render(); break;
+      }
+      case 'ms-cycle': {
+        var m = findMs(ed(), id); if (!m) break;
+        var ord = ['todo', 'doing', 'done', 'risk']; m.st = ord[(ord.indexOf(m.st) + 1) % ord.length]; touch(); render(); break;
+      }
+      case 'ms-del': {
+        var e8 = ed(); e8.milestones = e8.milestones.filter(function (x) { return x.id !== id; }); touch(); render(); break;
+      }
+      case 'add-ms': {
+        ed().milestones.push({ id: uid('k'), off: 0, t: '新节点', owner: '', st: 'todo' }); touch(); render(); break;
+      }
+      case 'close-drawer': closeDrawer(); break;
+      case 'print': window.print(); break;
+      case 'export': doExport(); break;
+      case 'import': { var f = $('importFile'); if (f) { f.value = ''; f.click(); } break; }
+      case 'edit-edition': openDrawer({ kind: 'edition' }); break;
+      case 'ed-archived': { var e9 = ed(); e9.archived = a.getAttribute('data-v') === '1'; touch(); render(); renderDrawer(); break; }
+      case 'del-edition': {
+        var ids = Object.keys(state.editions); if (ids.length <= 1) { toast('至少保留一个届次'); break; }
+        if (!window.confirm('删除届次「' + ed().name + '」？该届数据将不可恢复。')) break;
+        delete state.editions[state.active]; state.active = Object.keys(state.editions)[0]; touch(); closeDrawer(); ui.view = 'dash'; render(); toast('已删除届次'); break;
+      }
+      case 'reset-edition': {
+        if (!window.confirm('将本届流程、奖项、清单、人员、里程碑全部还原为模板初始状态？当前修改会丢失。')) break;
+        var cur = ed();
+        var fresh = buildEdition(cur.id, { name: cur.name, short: cur.short, label: cur.label, date: cur.date, venue: cur.venue, archived: cur.archived }, cur.archived);
+        state.editions[cur.id] = fresh; touch(); render(); toast('已重置为模板'); break;
+      }
+      case 'sy-auto': { state.sync.auto = a.getAttribute('data-v') === '1'; save(); render(); break; }
+      case 'gh-pull': ghPull(false); break;
+      case 'gh-push': ghPush(false); break;
+      default: break;
+    }
+  });
+
+  /* 抽屉内文本输入 */
+  document.addEventListener('input', function (ev) {
+    var el = ev.target;
+    if (!ui.drawer) return;
+    var e = ed();
+    if (ui.drawer.kind === 'seg' && el.hasAttribute('data-f')) {
+      var f = findSeg(e, ui.drawer.id); if (!f) return;
+      var k = el.getAttribute('data-f'); var v = el.value;
+      if (k === 'dur') { v = Math.max(0, Math.min(600, parseInt(v, 10) || 0)); }
+      else if (k === 'anchor') {
+        if (v.trim() === '') { v = ''; }
+        else if (validTime(v)) { v = normTime(v); }
+        else { return; }
+      }
+      f.seg[k] = v;
+      if (k === 't') { var ttl = $('dwTitle'); if (ttl) ttl.textContent = v || '（未命名环节）'; }
+      touch(); render();
+      if (k === 'dur' || k === 'anchor') updateDrawerTime();
+    } else if (ui.drawer.kind === 'award' && el.hasAttribute('data-af')) {
+      var aw = findAward(e, ui.drawer.id); if (!aw) return;
+      var k2 = el.getAttribute('data-af'); var v2 = el.value;
+      if (k2 === 'dur') v2 = Math.max(0, Math.min(300, parseInt(v2, 10) || 0));
+      aw[k2] = v2; touch(); render();
+    } else if (ui.drawer.kind === 'task' && el.hasAttribute('data-tf')) {
+      var tk = findTask(e, ui.drawer.id); if (!tk) return;
+      var k3 = el.getAttribute('data-tf'); var v3 = el.value;
+      if (k3 === 'off') { v3 = parseInt(v3, 10); if (isNaN(v3)) return; v3 = Math.max(-365, Math.min(365, v3)); }
+      tk[k3] = v3; touch(); render();
+      if (k3 === 'off') { var dEl = $('dwTaskDate'); if (dEl) { var d = offDate(e.date, v3); dEl.textContent = '截止 ' + fmtYMD(d) + ' ' + weekName(d) + ' · ' + offTag(v3); } }
+    } else if (ui.drawer.kind === 'edition' && el.hasAttribute('data-ef')) {
+      var k4 = el.getAttribute('data-ef'); var v4 = el.value;
+      if (k4 === 'date') { if (!/^\d{4}-\d{2}-\d{2}$/.test(v4)) return; }
+      e[k4] = v4; touch(); render();
+    }
+  });
+
+  function updateDrawerTime() {
+    var e = ed(); if (!ui.drawer || ui.drawer.kind !== 'seg') return;
+    var f = findSeg(e, ui.drawer.id); if (!f) return;
+    var sc = schedule(e, f.stage.id), row = null;
+    sc.rows.forEach(function (r) { if (r.seg.id === f.seg.id) row = r; });
+    var el = $('dwTime'); if (el && row) el.innerHTML = toHHMM(row.start) + ' – ' + toHHMM(row.end) + ' · 位于 ' + esc(f.stage.name) + ' 第 ' + row.idx + ' 位';
+  }
+
+  /* 流程页：起始 / 截止时间、时长输入 */
+  document.addEventListener('change', function (ev) {
+    var el = ev.target;
+    if (el.hasAttribute && el.hasAttribute('data-stage-field')) {
+      var st = getStage(ed(), ui.stage), k = el.getAttribute('data-stage-field');
+      if (!validTime(el.value)) { toast('请输入 HH:MM 格式的时间'); el.value = st[k]; return; }
+      st[k] = normTime(el.value); touch(); render(); return;
+    }
+    if (el.hasAttribute && el.hasAttribute('data-dur')) {
+      var id = el.getAttribute('data-dur'), f = findSeg(ed(), id);
+      if (f) { f.seg.dur = Math.max(0, Math.min(600, parseInt(el.value, 10) || 0)); touch(); render(); if (ui.drawer) renderDrawer(); }
+      return;
+    }
+    if (el.hasAttribute && el.getAttribute('data-f') === 'anchor' && ui.drawer && ui.drawer.kind === 'seg') {
+      var fa = findSeg(ed(), ui.drawer.id);
+      if (fa) {
+        var v = el.value.trim();
+        if (v === '') { fa.seg.anchor = ''; }
+        else if (validTime(v)) { fa.seg.anchor = normTime(v); el.value = fa.seg.anchor; }
+        else { toast('锚点格式应为 HH:MM，已恢复原值'); el.value = fa.seg.anchor || ''; }
+        touch(); render(); updateDrawerTime();
+      }
+      return;
+    }
+    if (el.hasAttribute && el.hasAttribute('data-crew')) {
+      // handled by input handler
+    }
+    if (el.id === 'importFile' && el.files && el.files[0]) { doImport(el.files[0]); }
+  });
+
+  /* 人员 / 里程碑 行内编辑 */
+  document.addEventListener('input', function (ev) {
+    var el = ev.target; var e = ed();
+    if (el.hasAttribute && el.hasAttribute('data-crew')) {
+      var gid = el.getAttribute('data-gid'), mid = el.getAttribute('data-mid'), k = el.getAttribute('data-crew');
+      var g = e.crew.filter(function (x) { return x.id === gid; })[0]; if (!g) return;
+      if (k === 'g') g.g = el.value;
+      else if (k === 'duty') g.duty = el.value;
+      else {
+        var m = g.members.filter(function (x) { return x.id === mid; })[0]; if (!m) return;
+        if (k === 'mname') { m.name = el.value; var av = el.parentNode.querySelector('.avatar'); if (av) av.textContent = (el.value || '·').trim().charAt(0); }
+        if (k === 'mrole') m.role = el.value;
+      }
+      save(); return;
+    }
+    if (el.hasAttribute && el.hasAttribute('data-ms')) {
+      var m2 = findMs(e, el.getAttribute('data-id')); if (!m2) return;
+      m2[el.getAttribute('data-ms')] = el.value; save(); return;
+    }
+    if (el.classList && (el.id === 'syOwner' || el.id === 'syRepo' || el.id === 'syBranch' || el.id === 'syPath' || el.id === 'syToken')) {
+      state.sync.owner = $('syOwner').value.trim();
+      state.sync.repo = $('syRepo').value.trim();
+      state.sync.branch = $('syBranch').value.trim() || 'main';
+      state.sync.path = $('syPath').value.trim() || 'data/gala.json';
+      state.sync.token = $('syToken').value.trim();
+      save(); return;
+    }
+  });
+
+  /* ================= 拖拽 ================= */
+  var dragState = null;
+  document.addEventListener('dragstart', function (ev) {
+    var seg = ev.target.closest ? ev.target.closest('.seg') : null;
+    if (seg) {
+      dragState = { kind: 'seg', id: seg.getAttribute('data-seg') };
+      seg.classList.add('dragging');
+      try { ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', dragState.id); } catch (err) { }
+      return;
+    }
+    var card = ev.target.closest ? ev.target.closest('.kcard') : null;
+    if (card) {
+      dragState = { kind: 'task', id: card.getAttribute('data-task') };
+      card.classList.add('dragging');
+      try { ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', dragState.id); } catch (err) { }
+    }
+  });
+  document.addEventListener('dragover', function (ev) {
+    if (!dragState) return;
+    if (dragState.kind === 'seg') {
+      var seg = ev.target.closest ? ev.target.closest('.seg') : null;
+      if (!seg) return;
+      ev.preventDefault();
+      var prev = document.querySelector('.seg.over-top'), prev2 = document.querySelector('.seg.over-bot');
+      if (prev) prev.classList.remove('over-top'); if (prev2) prev2.classList.remove('over-bot');
+      if (seg.getAttribute('data-seg') === dragState.id) return;
+      var r = seg.getBoundingClientRect();
+      var after = (ev.clientY - r.top) > r.height / 2;
+      seg.classList.add(after ? 'over-bot' : 'over-top');
+    } else if (dragState.kind === 'task') {
+      var col = ev.target.closest ? ev.target.closest('.kcol') : null;
+      if (!col) return;
+      ev.preventDefault();
+      Array.prototype.forEach.call(document.querySelectorAll('.kcol.over'), function (c) { c.classList.remove('over'); });
+      col.classList.add('over');
+    }
+  });
+  document.addEventListener('drop', function (ev) {
+    if (!dragState) return;
+    var e = ed();
+    if (dragState.kind === 'seg') {
+      var seg = ev.target.closest ? ev.target.closest('.seg') : null;
+      if (!seg) return;
+      ev.preventDefault();
+      var r = seg.getBoundingClientRect();
+      var after = (ev.clientY - r.top) > r.height / 2;
+      var list = e.segments[ui.stage];
+      moveTo(list, dragState.id, seg.getAttribute('data-seg'), after);
+      dragState = null; touch(); render();
+    } else if (dragState.kind === 'task') {
+      var col = ev.target.closest ? ev.target.closest('.kcol') : null;
+      if (!col) return;
+      ev.preventDefault();
+      var t = findTask(e, dragState.id); if (t) { t.st = col.getAttribute('data-col'); dragState = null; touch(); render(); }
+    }
+  });
+  document.addEventListener('dragend', function () {
+    dragState = null;
+    Array.prototype.forEach.call(document.querySelectorAll('.dragging'), function (x) { x.classList.remove('dragging'); });
+    Array.prototype.forEach.call(document.querySelectorAll('.over-top,.over-bot,.kcol.over'), function (x) { x.classList.remove('over-top'); x.classList.remove('over-bot'); x.classList.remove('over'); });
+  });
+
+  /* ================= 键盘 ================= */
+  document.addEventListener('keydown', function (ev) {
+    var mod = ev.metaKey || ev.ctrlKey;
+    var key = ev.key;
+    if (mod && key.toLowerCase() === 'k') { ev.preventDefault(); if (ui.palOpen) closePalette(); else openPalette(); return; }
+    if (key === 'Escape') {
+      if (ui.palOpen) { closePalette(); return; }
+      if (ui.drawer) { closeDrawer(); return; }
+      if (ui.edMenu) { ui.edMenu = false; renderSide(); return; }
+      return;
+    }
+    if (ui.palOpen) {
+      var shown = ui.palShown || [];
+      if (key === 'ArrowDown') { ev.preventDefault(); ui.palSel = Math.min(shown.length - 1, ui.palSel + 1); renderPal(); }
+      else if (key === 'ArrowUp') { ev.preventDefault(); ui.palSel = Math.max(0, ui.palSel - 1); renderPal(); }
+      else if (key === 'Enter') { ev.preventDefault(); var it = shown[ui.palSel]; if (it) runPal(ui.palItems.indexOf(it)); }
+      return;
+    }
+    if (document.activeElement && /input|textarea|select/i.test(document.activeElement.tagName)) return;
+    if (mod && key >= '1' && key <= '7') { ev.preventDefault(); switchView(NAV[+key - 1].v); return; }
+    if ((key === 'n' || key === 'N') && !mod) { if (ui.view === 'flow') { ev.preventDefault(); addSeg(ui.stage); } }
+  });
+
+  document.addEventListener('click', function (ev) {
+    var p = ev.target.closest ? ev.target.closest('[data-pal]') : null;
+    if (p) { runPal(+p.getAttribute('data-pal')); }
+  });
+  var palInput = $('palInput');
+  if (palInput) palInput.addEventListener('input', function () { ui.palSel = 0; renderPal(); });
+
+  /* ================= 启动 ================= */
+  function boot() {
+    state = load();
+    if (!state) { state = seed(); save(); }
+    render();
+    updateSyncDot();
+  }
+  boot();
+
+  window.NH = { state: function () { return state; }, render: render, ed: ed };
+})();
