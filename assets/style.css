@@ -519,6 +519,37 @@ table.tbl{width:100%; border-collapse:collapse; font-size:13px; min-width:760px}
 .status-row{display:flex; align-items:center; gap:8px; font-size:12px; color:var(--ink-2); margin-top:10px; font-family:var(--mono)}
 .empty{padding:40px 20px; text-align:center; color:var(--muted); font-size:13px}
 
+/* ---------- 场地 ---------- */
+.ven-grid{display:grid; grid-template-columns:repeat(2,1fr); gap:14px}
+.ven-card{border-radius:14px; padding:18px 20px 16px; background:var(--panel); border:1px solid var(--line); box-shadow:var(--shadow); cursor:pointer; transition:.22s; position:relative; overflow:hidden}
+.ven-card:hover{border-color:rgba(176,138,62,.55); transform:translateY(-2px); box-shadow:0 18px 34px -20px rgba(70,45,20,.4)}
+.ven-card.is-main{border-color:rgba(142,27,34,.32); background:linear-gradient(180deg,#FFFDF8,#FBF3E7)}
+.ven-card.is-main::before{content:""; position:absolute; left:0; top:16px; bottom:16px; width:3px; border-radius:3px; background:linear-gradient(180deg,var(--wine-2),var(--gold))}
+.ven-top{display:flex; align-items:center; gap:8px; margin-bottom:10px}
+.ven-st{display:inline-flex; align-items:center; gap:6px; font-size:11.5px; color:var(--ink-2)}
+.ven-star{margin-left:auto; border:1px solid var(--line); background:#fff; color:var(--muted); font-size:11px; padding:2px 9px; border-radius:20px; cursor:pointer; transition:.16s; letter-spacing:.04em; font-family:var(--sans); white-space:nowrap}
+.ven-star:hover{border-color:var(--gold); color:var(--gold-3)}
+.ven-star.on{background:var(--gold-soft); border-color:rgba(176,138,62,.55); color:var(--gold-3); font-weight:600}
+.ven-name{font-family:var(--serif); font-size:19px; letter-spacing:.03em; color:var(--ink); line-height:1.4; font-weight:700}
+.ven-addr{font-size:12px; color:var(--muted); margin-top:3px}
+.ven-addr.muted{color:var(--faint)}
+.ven-facts{display:flex; flex-wrap:wrap; gap:6px 14px; margin-top:12px; padding-top:11px; border-top:1px dashed rgba(120,90,50,.18); font-size:11.5px; color:var(--muted)}
+.ven-facts b{color:var(--ink-2); font-weight:600; font-family:var(--mono); font-size:11.5px}
+.ven-note{margin-top:10px; font-size:12px; color:var(--ink-2); line-height:1.65; background:rgba(176,138,62,.07); border-radius:8px; padding:8px 10px; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical}
+.ven-facts .muted{color:var(--faint)}
+
+/* ---------- 总时长口径（流程页 / 三线进度） ---------- */
+.flow-sum{display:flex; justify-content:space-between; align-items:center; gap:10px 16px; flex-wrap:wrap; margin:-4px 0 12px; padding:8px 12px; border-radius:9px; background:rgba(176,138,62,.08); border:1px dashed rgba(176,138,62,.42); font-size:12px; color:var(--ink-2)}
+.flow-sum .fs-eq{font-family:var(--mono); font-size:11.5px; letter-spacing:.01em; color:var(--ink-2)}
+.flow-sum .fs-eq.warn{color:#9A5B12}
+.flow-sum .fs-all{font-family:var(--mono); font-size:11.5px; color:var(--muted)}
+.flow-sum .fs-all b{color:var(--wine); font-weight:600; font-size:12.5px}
+.sp-sum{display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; margin-top:12px; padding-top:12px; border-top:1px solid var(--line); font-size:12px; color:var(--muted)}
+.sp-sum b{font-family:var(--mono); font-size:15px; color:var(--wine); font-weight:600; letter-spacing:-.01em}
+.sp-sum em{font-style:normal; margin-left:auto; font-size:11.5px; color:var(--faint)}
+.stage-meta .sm-rest{font-family:var(--mono); font-size:11.5px; color:var(--ink-2); border:1px solid var(--line); padding:1px 9px; border-radius:20px; background:rgba(255,255,255,.7); white-space:nowrap}
+.stage-meta .sm-rest.over{color:#B33124; border-color:rgba(192,57,43,.35); background:rgba(192,57,43,.06); font-weight:600}
+
 /* ---------- 响应式 ---------- */
 @media (max-width:1240px){
   .kpis,.stats-row{grid-template-columns:repeat(2,1fr)}
@@ -536,6 +567,7 @@ table.tbl{width:100%; border-collapse:collapse; font-size:13px; min-width:760px}
   .stage-tab small{display:none}
 }
 @media (max-width:980px){
+  .ven-grid{grid-template-columns:1fr}
   .app{flex-direction:column}
   .side{width:100%; flex:none; height:auto; position:sticky; top:0; flex-direction:row; align-items:center; padding:9px 14px; gap:10px; border-right:0; border-bottom:1px solid var(--line); box-shadow:0 6px 16px -12px rgba(70,45,20,.3)}
   .brand{padding:0; gap:0}
