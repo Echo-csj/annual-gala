@@ -7,7 +7,7 @@
 <title>年会项目组 · 推进工作台</title>
 <meta name="description" content="状元港教育集团年会项目组工作推进平台：流程编排、奖项矩阵、筹备清单、人员分工、倒排里程碑。">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%238E1B22'/%3E%3Crect x='6' y='6' width='52' height='52' rx='9' fill='none' stroke='%23E4CC96' stroke-opacity='.55' stroke-width='2'/%3E%3Ctext x='32' y='44' font-size='34' font-family='Songti SC,serif' text-anchor='middle' fill='%23F8EEDC'%3E%E6%9C%AA%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="assets/style.css?v=20261224e">
+<link rel="stylesheet" href="assets/style.css?v=20261224g">
 </head>
 <body>
 <div class="app">
@@ -60,7 +60,18 @@
 
 <div class="toasts" id="toasts"></div>
 
-<script src="assets/data.js?v=20261224e"></script>
-<script src="assets/app.js?v=20261224e"></script>
+<!-- 云端署名提示条（首次打开云端版、还没填名字时出现） -->
+<div class="who-bar" id="whoBar">
+  <span>云端协作中 · 你的署名：<b id="whoNow">未填写</b></span>
+  <input id="whoIn" placeholder="填名字，如 张影影" maxlength="12" autocomplete="off">
+  <button data-act="cl-who-save" type="button">好</button>
+</div>
+<!-- 云端未连接提示（例如误用了离线版地址） -->
+<div class="cloud-off" id="cloudOff"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"></script>
+<script src="assets/cloud-config.js?v=20261224g"></script>
+<script src="assets/data.js?v=20261224g"></script>
+<script src="assets/app.js?v=20261224g"></script>
 </body>
 </html>
