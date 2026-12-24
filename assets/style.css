@@ -673,6 +673,30 @@ table.tbl{width:100%; border-collapse:collapse; font-size:13px; min-width:760px}
   .focus-btn{padding:4px 8px}
 }
 
+/* ---------- 云端实时协作 ---------- */
+.who-bar{position:fixed; left:18px; bottom:18px; z-index:72; display:none; align-items:center; gap:8px; padding:8px 10px 8px 14px; border-radius:12px; background:#FFFEFB; border:1px solid var(--line-2); box-shadow:0 14px 30px -16px rgba(70,45,20,.45); font-size:12px; color:var(--ink-2); max-width:calc(100vw - 36px); flex-wrap:wrap}
+.who-bar.on{display:flex}
+.who-bar b{color:var(--wine)}
+.who-bar input{width:128px; border:1px solid var(--line); border-radius:7px; padding:5px 8px; font-size:12px; outline:none; background:#fff; color:var(--ink); font-family:var(--sans)}
+.who-bar input:focus{border-color:var(--wine); box-shadow:0 0 0 3px rgba(168,38,45,.1)}
+.who-bar button{border:0; border-radius:7px; padding:6px 13px; background:var(--wine); color:#FFF6E6; font-size:12px; cursor:pointer; letter-spacing:.06em}
+.cloud-off{position:fixed; top:0; left:0; right:0; z-index:82; display:none; padding:8px 20px; background:#8E1B22; color:#FFF3E2; font-size:12.5px; line-height:1.65; box-shadow:0 8px 20px -12px rgba(142,27,34,.7)}
+.cloud-off.on{display:block}
+.cloud-off a{color:#FFE2A8; text-decoration:underline; word-break:break-all}
+.cloud-off .co-x{opacity:.72; font-size:11.5px; margin-left:6px}
+.cl-grid{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px}
+.cl-cell{border:1px solid var(--line); border-radius:9px; padding:8px 10px; background:linear-gradient(180deg,#FFFDF8,#FBF6EC); min-width:0}
+.cl-cell span{display:block; font-size:10.5px; letter-spacing:.08em; color:var(--muted); margin-bottom:3px}
+.cl-cell b{font-family:var(--mono); font-size:13.5px; color:var(--ink); font-weight:600; display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.cl-hist{max-height:268px; overflow:auto; border:1px solid var(--line); border-radius:10px; background:rgba(255,253,248,.72)}
+.cl-hist-row{display:flex; align-items:center; gap:10px; padding:7px 10px; border-bottom:1px solid rgba(120,90,50,.08); font-size:12px}
+.cl-hist-row:last-child{border-bottom:0}
+.cl-rev{font-family:var(--mono); font-size:11px; color:var(--wine); width:40px; flex:none}
+.cl-who{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink)}
+.cl-at{font-family:var(--mono); font-size:10.5px; color:var(--muted); flex:none}
+.cl-hist-row .btn{flex:none; padding:3px 10px; font-size:11px}
+.cl-cell .dot{display:inline-block; vertical-align:middle}
+
 /* ---------- 打印（流程单） ---------- */
 @media print{
   body{background:#fff !important; color:#111}
