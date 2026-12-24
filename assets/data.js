@@ -112,6 +112,22 @@ window.NH_TEMPLATE = (function () {
     { t: '特等奖', cat: '抽奖', venue: 'night', slots: '1 人', guests: '杨哲宇', dur: 8, st: 'todo', note: '第五轮压轴抽奖。' }
   ];
 
+  /* ---- 2026 年会会议事项及时间节点安排（12 项，截止日按 12.27–1.15 折算为会前天数；基准日 2027-01-23） ---- */
+  var tasks26 = [
+    { t: '奖牌物料过款', g: '物料', owner: '张影影', off: -27, st: 'todo' },
+    { t: '节目排期规划：统计节目数量、总时长、平均时长', g: '内容', owner: '李轶雯', off: -26, st: 'todo' },
+    { t: '人员确认：主持人 8 个、礼仪 16 个、喊奖 8+2 个', g: '人员', owner: '周和悦', off: -26, st: 'todo' },
+    { t: '人员名单、名牌（含 8 年以上家长 + 外来宾客）、座次牌（上午场 + 下午场）', g: '内容', owner: '张影影', off: -26, st: 'todo' },
+    { t: '伴手礼 & 随行家长礼品', g: '物料', owner: '张影影', off: -20, st: 'todo' },
+    { t: '教学获奖数据整理 & 销售获奖数据整理', g: '内容', owner: '周和悦 & 张影影', off: -17, st: 'todo' },
+    { t: '初版 PPT（上午场 + 下午场）', g: '内容', owner: '孙雨欣', off: -17, st: 'todo' },
+    { t: '交付照片（获奖人员半身职业照）', g: '宣传', owner: '孙雨欣', off: -14, st: 'todo' },
+    { t: '初版分享 PPT + 颁奖词', g: '内容', owner: '周和悦 & 张影影', off: -13, st: 'todo' },
+    { t: '初版主持稿', g: '内容', owner: '常艳男', off: -11, st: 'todo' },
+    { t: '选礼服，初次彩排', g: '彩排', owner: '常艳男', off: -8, st: 'todo' },
+    { t: '专访人员会议室设计 & 拍摄 & 剪辑；祝福视频拍摄 & 剪辑', g: '宣传', owner: '李轶雯（文静）', off: -8, st: 'todo' }
+  ];
+
   /* ---- 筹备清单（off = 相对年会日的天数，负数为会前） ---- */
   var tasks = [
     { t: '届次立项 · 定档期 / 场地 / 预算', g: '场地', owner: '统筹组 · 杨老师', off: -45, st: 'done' },
@@ -201,5 +217,5 @@ window.NH_TEMPLATE = (function () {
     { off: 3,   t: '复盘归档 · 素材交付', owner: '宣传组', st: 'todo' }
   ];
 
-  return { stages: stages, segments: segments, awards: awards, tasks: tasks, crew: crew, milestones: milestones };
+  return { stages: stages, segments: segments, awards: awards, tasks: tasks, tasks26: tasks26, crew: crew, milestones: milestones };
 })();
