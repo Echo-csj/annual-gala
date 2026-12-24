@@ -264,6 +264,9 @@
   (function () {
     try {
       var cfg = window.NH_CLOUD;
+      /* 本机预览（localhost / 127.0.0.1）默认不连云端，避免调试数据写进线上共享文档；真要联调本地云端可加 ?cloud=1 */
+      var hst = location.hostname;
+      if ((hst === 'localhost' || hst === '127.0.0.1' || hst === '0.0.0.0') && !/[?&]cloud=1(&|$)/.test(location.search)) cfg = null;
       if (window.WorkBuddyCloud && cfg && cfg.endpoint && cfg.publishableKey) {
         cloud = window.WorkBuddyCloud.createWorkBuddyCloud({ endpoint: cfg.endpoint, oauthRelayBaseUrl: cfg.oauthRelayBaseUrl, publishableKey: cfg.publishableKey });
         cloudMode = true;
