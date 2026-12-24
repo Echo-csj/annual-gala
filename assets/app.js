@@ -6,6 +6,7 @@
   'use strict';
 
   var LS_KEY = 'nhwb_v1';
+  var WHO_KEY = 'nhwb_who';
 
   var TYPE = {
     '致辞': '#A9791F', '颁奖': '#B0262E', '表演': '#9C4468', '抽奖': '#C08A2A', '仪式': '#9A5F26',
@@ -245,10 +246,272 @@
   function touch() {
     try { syncAwards(ed()); } catch (err) { }
     save();
+    if (cloudMode) { cloudSchedulePush(); return; }
     var c = state.sync;
     if (c.auto && c.owner && c.repo && c.token) {
       clearTimeout(pushTimer);
       pushTimer = setTimeout(function () { ghPush(true); }, 4000);
+    }
+  }
+
+  /* ================= 云端实时协作（WorkBuddy 云服务 · 数据库 + RPC） =================
+   * 数据模型：gala_docs 单行 id='main' 存整份 state（editions/active），rev 每次修改 +1；
+   *           gala_history 存最近 40 个版本可回滚；gala_push(jsonb, rev, who) 原子比对 rev 并写入。
+   * 策略：打开即拉最新 → 每 3 秒轮询 rev → 有变即拉取并重绘（正在输入时暂缓，失焦后再应用）；
+   *       本机修改 0.65 秒防抖后自动上传；rev 冲突时做三方合并（merge3），合并后再写。 */
+  var cloud = null, cloudMode = false;
+  var CL = { rev: 0, base: null, ready: false, on: false, dirty: false, pushing: false, timer: 0, pollTimer: 0, fails: 0, ticks: 0, lastAt: 0, lastBy: '', byMe: false, err: '', who: '', hist: [], histAt: 0, histBusy: false, pendingRev: 0 };
+  (function () {
+    try {
+      var cfg = window.NH_CLOUD;
+      if (window.WorkBuddyCloud && cfg && cfg.endpoint && cfg.publishableKey) {
+        cloud = window.WorkBuddyCloud.createWorkBuddyCloud({ endpoint: cfg.endpoint, oauthRelayBaseUrl: cfg.oauthRelayBaseUrl, publishableKey: cfg.publishableKey });
+        cloudMode = true;
+      }
+    } catch (err) { cloud = null; cloudMode = false; }
+  })();
+
+  function deq(a, b) { try { return JSON.stringify(a) === JSON.stringify(b); } catch (e) { return false; } }
+  function isPlain(x) { return !!x && typeof x === 'object' && !Array.isArray(x); }
+  function hasOwn(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+
+  /* 三方合并：base = 上次同步时的版本，local = 本机当前，remote = 云端最新。
+   * 规则：只有一边改了就取改的那边；两边都改：对象逐键合并、带 id 的数组按条目合并、其余以云端为准。 */
+  function merge3(base, local, remote) {
+    if (deq(local, remote)) return clone(local);
+    if (deq(local, base)) return clone(remote);
+    if (deq(remote, base)) return clone(local);
+    if (isPlain(local) && isPlain(remote) && (base === undefined || isPlain(base))) {
+      var b0 = base || {}, out = {}, keys = {}, k;
+      Object.keys(b0).forEach(function (x) { keys[x] = 1; });
+      Object.keys(local).forEach(function (x) { keys[x] = 1; });
+      Object.keys(remote).forEach(function (x) { keys[x] = 1; });
+      Object.keys(keys).forEach(function (x) {
+        k = x;
+        var inB = hasOwn(b0, k), inL = hasOwn(local, k), inR = hasOwn(remote, k);
+        var bv = b0[k], lv = local[k], rv = remote[k];
+        if (inL && !inR) { if (!inB) out[k] = clone(lv); else if (!deq(lv, bv)) out[k] = clone(lv); return; }
+        if (!inL && inR) { if (!inB) out[k] = clone(rv); else if (!deq(rv, bv)) out[k] = clone(rv); return; }
+        if (inL && inR) out[k] = merge3(inB ? bv : undefined, lv, rv);
+      });
+      return out;
+    }
+    if (Array.isArray(base) && Array.isArray(local) && Array.isArray(remote)) return mergeArr(base, local, remote);
+    return remote === undefined ? clone(local) : clone(remote);
+  }
+  function mergeArr(base, local, remote) {
+    function allId(arr) { return Array.isArray(arr) && arr.every(function (x) { return isPlain(x) && x.id != null; }); }
+    if (!allId(base) || !allId(local) || !allId(remote)) return clone(remote);
+    var bMap = {}, lMap = {}, rMap = {}, i;
+    for (i = 0; i < base.length; i++) bMap[base[i].id] = base[i];
+    for (i = 0; i < local.length; i++) lMap[local[i].id] = local[i];
+    for (i = 0; i < remote.length; i++) rMap[remote[i].id] = remote[i];
+    var localOrderSame = deq(local.map(function (x) { return x.id; }), base.map(function (x) { return x.id; }));
+    var order = [];
+    (localOrderSame ? remote : local).forEach(function (x) { order.push(x.id); });
+    remote.forEach(function (x) { if (order.indexOf(x.id) < 0) order.push(x.id); });
+    local.forEach(function (x) { if (order.indexOf(x.id) < 0) order.push(x.id); });
+    var seen = {}, out = [];
+    order.forEach(function (id) {
+      if (seen[id]) return; seen[id] = 1;
+      var b = bMap[id], l = lMap[id], r = rMap[id], item;
+      if (l && r) item = merge3(b, l, r);
+      else if (r && !l) { if (!b || !deq(r, b)) item = clone(r); }
+      else if (l && !r) { if (!b || !deq(l, b)) item = clone(l); }
+      if (item !== undefined) out.push(item);
+    });
+    return out;
+  }
+
+  function cloudPayload() { return { v: 1, active: state.active, editions: clone(state.editions), savedAt: state.savedAt || Date.now() }; }
+  function isDrafting() {
+    var ae = document.activeElement; if (!ae || !ae.tagName) return false;
+    var t = ae.tagName;
+    if (t === 'TEXTAREA' || t === 'SELECT') return true;
+    if (t === 'INPUT') { var ty = (ae.type || '').toLowerCase(); return ty !== 'button' && ty !== 'checkbox' && ty !== 'submit' && ty !== 'radio'; }
+    return !!ae.isContentEditable;
+  }
+  function clTime(ts) { if (!ts) return ''; var d = new Date(ts); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); }
+  function clDay(ts) {
+    var d = new Date(ts); if (isNaN(d.getTime())) return '—';
+    return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+  function cloudErrMsg(err) {
+    var m = (err && (err.message || err.hint || err.details)) || String(err || '未知错误');
+    if (/failed to fetch|networkerror|load failed|network request failed/i.test(m)) return '网络不可达';
+    if (/invalid api key|apikey|401|403/i.test(m)) return '云端鉴权未通过（可能是离线版地址）';
+    return String(m).slice(0, 60);
+  }
+
+  /* 把一份 payload 落到本机：保留本机的 GitHub 同步配置，其余整份替换并重绘 */
+  function applyPayload(p) {
+    if (!p || !p.editions || !p.active || !p.editions[p.active]) return false;
+    var keep = state ? state.sync : null;
+    state = { v: p.v || 1, active: p.active, editions: p.editions, savedAt: Date.now(), sync: keep || { owner: '', repo: '', branch: 'main', path: 'data/gala.json', token: '', auto: false, sha: null, last: null } };
+    try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (err) { }
+    render();
+    if (ui.drawer && !isDrafting()) renderDrawer();
+    return true;
+  }
+
+  function cloudBoot() {
+    try { CL.who = localStorage.getItem(WHO_KEY) || ''; } catch (e) { CL.who = ''; }
+    updateCloudBar();
+    cloudPull(true).then(function () { if (!CL.pollTimer) CL.pollTimer = setInterval(cloudTick, 3000); });
+  }
+
+  function cloudPull(silent) {
+    if (!cloudMode || !cloud) return Promise.resolve(false);
+    return cloud.database.from('gala_docs').select('rev, data, updated_by, updated_at').eq('id', 'main').maybeSingle().then(function (res) {
+      if (res.error) throw res.error;
+      var row = res.data;
+      CL.ready = true; CL.fails = 0; CL.on = true; CL.err = '';
+      if (!row) {
+        /* 云端还没有数据：把当前这份（模板或本机数据）作为第 1 版推上去 */
+        CL.rev = 0; CL.base = null;
+        cloudPush(true);
+        return true;
+      }
+      if (+row.rev !== CL.rev && row.data) {
+        if (applyPayload(row.data)) {
+          CL.rev = +row.rev; CL.base = clone(row.data);
+          CL.lastAt = row.updated_at ? new Date(row.updated_at).getTime() : Date.now();
+          CL.lastBy = row.updated_by || ''; CL.byMe = false; CL.dirty = false; CL.pendingRev = 0;
+        }
+      }
+      updateCloudBar();
+      return true;
+    }).catch(function (err) {
+      CL.fails++; CL.on = false; CL.err = cloudErrMsg(err);
+      updateCloudBar();
+      if (!silent) toast('云端连接失败：' + CL.err);
+      return false;
+    });
+  }
+
+  function cloudPollMeta() {
+    if (!cloudMode || !cloud || CL.pushing || CL.dirty) return;
+    cloud.database.from('gala_docs').select('rev, updated_by, updated_at').eq('id', 'main').maybeSingle().then(function (res) {
+      if (res.error) throw res.error;
+      var row = res.data;
+      CL.fails = 0; CL.on = true; CL.err = ''; CL.ready = true;
+      if (!row) { updateCloudBar(); return; }
+      if (+row.rev !== CL.rev) {
+        /* 云端有新版本：正在输入时先记下，等失焦后再拉取，避免打断打字 */
+        if (isDrafting()) { CL.pendingRev = +row.rev; updateCloudBar(); return; }
+        var before = CL.rev;
+        cloudPull(true).then(function (ok) {
+          if (ok && CL.rev !== before) toast((CL.lastBy || '同事') + ' 刚刚修改了内容 · 已同步到最新');
+        });
+      } else { updateCloudBar(); }
+    }).catch(function (err) {
+      CL.fails++; CL.on = false; CL.err = cloudErrMsg(err);
+      updateCloudBar();
+    });
+  }
+
+  function cloudTick() {
+    if (document.hidden || !cloud) return;
+    CL.ticks++;
+    if (CL.fails > 4 && (CL.ticks % 10) !== 0) return;   /* 连续失败后退避：约 30 秒试一次 */
+    if (CL.dirty && !CL.pushing) { cloudPush(true); return; }
+    if (CL.pendingRev && CL.pendingRev !== CL.rev && !isDrafting()) { cloudPull(true); return; }
+    cloudPollMeta();
+  }
+
+  function cloudSchedulePush() {
+    if (!cloudMode || !cloud) return;
+    CL.dirty = true;
+    clearTimeout(CL.timer);
+    CL.timer = setTimeout(function () { cloudPush(false); }, 650);
+    updateCloudBar();
+  }
+
+  var clPushing = false;
+  function cloudPush(silent) {
+    if (!cloudMode || !cloud || clPushing) return;
+    clPushing = true; CL.pushing = true; CL.dirty = false;
+    var payload = cloudPayload(), who = CL.who || '访客';
+    cloud.database.rpc('gala_push', { p_data: payload, p_rev: CL.rev || 0, p_who: who }).then(function (res) {
+      if (res.error) throw res.error;
+      var r = res.data;
+      if (r && r.ok) {
+        CL.rev = +r.rev; CL.base = clone(payload); CL.lastAt = Date.now(); CL.lastBy = who; CL.byMe = true; CL.on = true; CL.err = ''; CL.fails = 0; CL.ready = true;
+        clPushing = false; CL.pushing = false;
+        updateCloudBar();
+        if (!deq(payload, cloudPayload())) { CL.dirty = true; clearTimeout(CL.timer); CL.timer = setTimeout(function () { cloudPush(true); }, 250); }
+        return null;
+      }
+      return cloudResolveConflict(payload);
+    }).catch(function (err) {
+      CL.on = false; CL.err = cloudErrMsg(err); CL.dirty = true; CL.fails++;
+      updateCloudBar();
+      if (!silent) toast('云端保存失败：' + CL.err + '（修改已留在本机，恢复连接后自动重试）');
+    }).then(function () {
+      clPushing = false; CL.pushing = false;
+      if (CL.dirty && CL.on) { clearTimeout(CL.timer); CL.timer = setTimeout(function () { cloudPush(true); }, 1200); }
+    });
+  }
+
+  /* 版本冲突：拉云端最新 → 三方合并 → 以最新 rev 再写一次 */
+  function cloudResolveConflict(localPayload) {
+    return cloud.database.from('gala_docs').select('rev, data, updated_by, updated_at').eq('id', 'main').maybeSingle().then(function (res) {
+      if (res.error) throw res.error;
+      var row = res.data; if (!row || !row.data) throw new Error('云端尚无数据');
+      var merged;
+      try { merged = merge3(CL.base || {}, localPayload, row.data); } catch (e) { merged = row.data; }
+      return cloud.database.rpc('gala_push', { p_data: merged, p_rev: row.rev, p_who: (CL.who || '访客') }).then(function (r2) {
+        if (r2.error) throw r2.error;
+        var r = r2.data;
+        if (r && r.ok) {
+          applyPayload(merged);
+          CL.rev = +r.rev; CL.base = clone(merged); CL.lastAt = Date.now(); CL.lastBy = CL.who || '访客'; CL.byMe = true; CL.on = true; CL.err = ''; CL.dirty = false; CL.pendingRev = 0; CL.fails = 0;
+          updateCloudBar();
+          toast('已把你和 ' + (row.updated_by || '同事') + ' 的修改自动合并保存');
+          return null;
+        }
+        CL.dirty = false;
+        return cloudPull(true).then(function () { toast('云端更新太快，已切到最新版本，请再操作一次刚才的修改'); });
+      });
+    });
+  }
+
+  function setWho(v) {
+    CL.who = String(v || '').trim().slice(0, 12);
+    try { localStorage.setItem(WHO_KEY, CL.who); } catch (e) { }
+    updateCloudBar();
+  }
+
+  function cloudEnsureHist(force) {
+    if (!cloudMode || !cloud || CL.histBusy) return;
+    if (!force && CL.histAt && Date.now() - CL.histAt < 20000) return;
+    CL.histBusy = true;
+    cloud.database.from('gala_history').select('id, rev, who, created_at').order('id', { ascending: false }).limit(40).then(function (res) {
+      CL.histBusy = false; CL.histAt = Date.now();
+      if (!res.error && Array.isArray(res.data)) { CL.hist = res.data; if (ui.view === 'sync') render(); }
+    }).catch(function () { CL.histBusy = false; });
+  }
+
+  function updateCloudBar() {
+    if (!cloudMode) return;
+    var dot = $('syncDot'), txt = $('syncText');
+    var st, cls;
+    if (!CL.ready && !CL.err) { st = '正在连接云端…'; cls = 'dot'; }
+    else if (!CL.on) { st = '云端未连接 · 仅本机'; cls = 'dot bad'; }
+    else if (CL.dirty || CL.pushing) { st = '正在保存到云端…'; cls = 'dot'; }
+    else { st = '云端已同步' + (CL.lastBy && CL.lastBy !== '访客' && !CL.byMe ? ' · ' + CL.lastBy + ' 改过' : ''); cls = 'dot'; }
+    if (dot) dot.className = cls;
+    if (txt) { txt.textContent = st; txt.title = CL.lastAt ? '最近同步 ' + clTime(CL.lastAt) : '点击查看云端协作详情'; }
+    var wb = $('whoBar'); if (wb) wb.classList.toggle('on', !!(CL.on && !CL.who));
+    var wn = $('whoNow'); if (wn) wn.textContent = CL.who || '未填写';
+    var co = $('cloudOff');
+    if (co) {
+      var show = !!(CL.err && CL.fails >= 2);
+      co.classList.toggle('on', show);
+      if (show) {
+        var url = (window.NH_CLOUD && window.NH_CLOUD.siteUrl) || '';
+        co.innerHTML = '<b>云端未连接</b>　你打开的可能是不带云端的离线版地址，修改只会存在本机。' + (url ? '云端协作请访问 <a href="' + esc(url) + '">' + esc(url) + '</a>' : '') + '<span class="co-x">（' + esc(CL.err) + '）</span>';
+      }
     }
   }
 
@@ -395,6 +658,7 @@
 
   function updateSyncDot() {
     var dot = $('syncDot'), txt = $('syncText'); if (!dot) return;
+    if (cloudMode) { updateCloudBar(); return; }
     var c = state.sync;
     var connected = !!(c.owner && c.repo && c.token);
     dot.className = 'dot' + (connected ? (c.ok === false ? ' bad' : '') : ' off');
@@ -949,15 +1213,35 @@
   }
 
   /* ================= 视图：数据与协作 ================= */
+  function clCard() {
+    var s = (!CL.ready && !CL.err) ? '正在连接云端…' : (!CL.on ? '未连接 · ' + (CL.err || '重试中') : ((CL.dirty || CL.pushing) ? '正在保存…' : '已连接 · 实时同步中'));
+    var hist = CL.hist.map(function (h) {
+      return '<div class="cl-hist-row"><span class="cl-rev">v' + h.rev + '</span><span class="cl-who">' + esc(h.who || '—') + '</span><span class="cl-at">' + clDay(h.created_at) + '</span><button class="btn btn-sm" data-act="cl-restore" data-id="' + h.id + '" type="button">恢复</button></div>';
+    }).join('');
+    return '<div class="card"><div class="sec-head"><h2 class="sec-title">云端实时协作</h2><span class="sec-meta"><span class="dot' + (!CL.on && CL.err ? ' bad' : !CL.on ? ' off' : '') + '"></span> ' + esc(s) + '</span></div>' +
+      '<p class="hint" style="margin-bottom:12px">数据放在云端：<b>打开页面就是最新版本</b>。每 3 秒检查一次，同事一改，这边自动更新并提示是谁改的；你自己的修改停下约 0.7 秒后自动上传。两人同时改不同条目会自动合并，不会互相覆盖。</p>' +
+      '<div class="cl-grid">' +
+      '<div class="cl-cell"><span>当前版本</span><b>' + (CL.rev ? 'v' + CL.rev : '—') + '</b></div>' +
+      '<div class="cl-cell"><span>最近同步</span><b>' + (CL.lastAt ? clTime(CL.lastAt) : '—') + '</b></div>' +
+      '<div class="cl-cell"><span>最近修改</span><b>' + esc(CL.lastBy || '—') + (CL.byMe ? '（我）' : '') + '</b></div>' +
+      '</div>' +
+      '<div class="field" style="margin-top:13px;margin-bottom:6px"><label>你在云端的署名（同事看到是谁改的）</label>' +
+      '<div style="display:flex;gap:8px"><input class="inp who-in" id="clWhoIn" value="' + esc(CL.who) + '" placeholder="如 张影影" maxlength="12" autocomplete="off"><button class="btn btn-sm" data-act="cl-who-save" type="button" style="flex:none">保存署名</button></div></div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 2px"><button class="btn btn-sm" data-act="cl-refresh" type="button">立即从云端刷新</button><button class="btn btn-sm" data-act="cl-push" type="button">立即上传本机修改</button></div>' +
+      '<div class="sec-head" style="margin-top:18px;margin-bottom:8px"><h2 class="sec-title" style="font-size:13px">历史版本 · 最近 40 次</h2><span class="sec-meta">可回滚</span></div>' +
+      '<div class="cl-hist">' + (hist || '<div class="hint" style="padding:10px 12px">' + (CL.histBusy ? '正在读取历史版本…' : '暂无历史记录') + '</div>') + '</div>' +
+      '</div>';
+  }
+
   function viewSync() {
     var e = ed();
     var c = state.sync;
     var bytes = 0; try { bytes = new Blob([JSON.stringify(state)]).size; } catch (err) { }
     var head = '<div class="page-head"><div><div class="eyebrow">Data & Team</div><h1 class="page-title">数据与协作</h1>' +
-      '<p class="page-sub">默认保存在本机浏览器；需要多人共用同一份进度时，连接一个 GitHub 仓库作为共享数据文件</p></div></div>';
+      '<p class="page-sub">' + (cloudMode ? '数据存在云端、多台设备实时同步；本机另存一份缓存，断网也能打开' : '默认保存在本机浏览器；需要多人共用同一份进度时，连接一个 GitHub 仓库作为共享数据文件') + '</p></div></div>';
 
     var c1 = '<div class="card"><div class="sec-head"><h2 class="sec-title">数据与备份</h2><span class="sec-meta">' + (bytes / 1024).toFixed(1) + ' KB</span></div>' +
-      '<p class="hint" style="margin-bottom:14px">当前届次「' + esc(e.name) + '」的数据随每次修改即时写入本机浏览器（localStorage）。换设备、清缓存前请导出快照。</p>' +
+      '<p class="hint" style="margin-bottom:14px">当前届次「' + esc(e.name) + '」' + (cloudMode ? '以云端为准，每次修改即时写入本机缓存（localStorage）作离线备份；也可导出快照另存。' : '的数据随每次修改即时写入本机浏览器（localStorage）。换设备、清缓存前请导出快照。') + '</p>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">' +
       '<button class="btn btn-primary" data-act="export">导出快照 JSON</button>' +
       '<button class="btn" data-act="import">导入快照</button>' +
@@ -1003,6 +1287,9 @@
       '<p class="hint">流程与奖项依据 2024 财年三份原始文档整理：<code>年度颁奖盛典流程</code>、<code>年会上半场主持稿</code>、<code>年会下半场主持稿</code>。文档中未标注时长的环节按主持稿篇幅估算，均可在「流程编排」中直接调整；调整后的时长会随届次保留，成为下一年的固定模板。</p>' +
       '<div class="code" style="margin-top:12px">会前筹备（T-1）　14:00 起 · ' + (e.segments.prep || []).length + ' 个环节<br>主会场 · 颁奖盛典　08:30 起 · ' + (e.segments.main || []).length + ' 个环节<br>晚宴场 · 盛典之夜　18:00 起 · ' + (e.segments.night || []).length + ' 个环节<br>奖项矩阵　' + e.awards.length + ' 项（含 ' + e.awards.filter(function (a) { return a.cat === '抽奖'; }).length + ' 项抽奖）<br>筹备清单　' + e.tasks.length + ' 项 · 7 个分组</div></div>';
 
+    if (cloudMode) {
+      return head + '<div class="sync-grid"><div class="stack">' + clCard() + c1 + c3 + '</div><div class="stack">' + c4 + '</div></div>';
+    }
     return head + '<div class="sync-grid"><div class="stack">' + c1 + c3 + '</div><div class="stack">' + c2 + c4 + '</div></div>';
   }
 
@@ -1167,6 +1454,7 @@
     var el = $('view'), v = ui.view;
     var html = v === 'dash' ? viewDash() : v === 'flow' ? viewFlow() : v === 'venue' ? viewVenue() : v === 'awards' ? viewAwards() : v === 'tasks' ? viewTasks() : v === 'crew' ? viewCrew() : v === 'ms' ? viewMs() : viewSync();
     el.innerHTML = '<div class="page">' + html + '</div>';
+    if (v === 'sync' && cloudMode) cloudEnsureHist(false);
   }
   function renderView() { renderSide(); render(); }
 
@@ -1575,6 +1863,46 @@
         var fresh = buildEdition(cur.id, { name: cur.name, short: cur.short, label: cur.label, date: cur.date, venue: cur.venue, archived: cur.archived, venues: cur.venues }, cur.archived);
         state.editions[cur.id] = fresh; touch(); render(); toast('已重置为模板'); break;
       }
+      /* —— 云端协作 —— */
+      case 'cl-who-save': {
+        var wEl = document.querySelector('#view .who-in') || $('whoIn');
+        var wV = wEl ? wEl.value.trim() : '';
+        if (!wV) { toast('请先填一个名字'); break; }
+        setWho(wV); toast('署名已保存：' + CL.who + '，同事会看到是你改的');
+        if (ui.view === 'sync') render();
+        break;
+      }
+      case 'cl-refresh': {
+        var rv0 = CL.rev;
+        cloudPull(true).then(function (ok) {
+          if (!ok) { toast('云端连接失败：' + CL.err); return; }
+          toast(CL.rev !== rv0 ? '已刷新到云端最新版本 v' + CL.rev : '已经是最新版本 v' + CL.rev);
+        });
+        break;
+      }
+      case 'cl-push': {
+        if (!CL.on) { toast('云端未连接，稍后会自动重试'); break; }
+        CL.dirty = true; cloudPush(false); toast('正在上传本机修改…');
+        break;
+      }
+      case 'cl-restore': {
+        var hid = a.getAttribute('data-id');
+        if (!window.confirm('把云端数据恢复到所选的历史版本？\n会保存成一个新版本；当前版本仍留在历史里，可再找回。')) break;
+        cloud.database.from('gala_history').select('id, rev, data, who, created_at').eq('id', (+hid) || hid).maybeSingle().then(function (res) {
+          if (res.error || !res.data || !res.data.data) { toast('读取历史版本失败'); return; }
+          var hd = res.data.data, hrev = res.data.rev;
+          return cloud.database.rpc('gala_push', { p_data: hd, p_rev: CL.rev, p_who: (CL.who || '访客') }).then(function (r2) {
+            if (r2.error) throw r2.error;
+            if (r2.data && r2.data.ok) {
+              applyPayload(hd);
+              CL.rev = +r2.data.rev; CL.base = clone(hd); CL.lastAt = Date.now(); CL.lastBy = CL.who || '访客'; CL.byMe = true; CL.dirty = false; CL.on = true; CL.err = ''; CL.pendingRev = 0; CL.histAt = 0;
+              updateCloudBar(); toast('已恢复到 v' + hrev + ' 的内容，并保存为 v' + CL.rev);
+              cloudEnsureHist(true);
+            } else { toast('云端刚有新改动，请先点「立即从云端刷新」再恢复'); }
+          });
+        }).catch(function (err) { toast('恢复失败：' + cloudErrMsg(err)); });
+        break;
+      }
       case 'sy-auto': { state.sync.auto = a.getAttribute('data-v') === '1'; save(); render(); break; }
       case 'gh-pull': ghPull(false); break;
       case 'gh-push': ghPush(false); break;
@@ -1841,8 +2169,32 @@
     if (!state) { state = seed(); save(); }
     render();
     updateSyncDot();
+    if (cloudMode) cloudBoot();
   }
   boot();
 
-  window.NH = { state: function () { return state; }, render: render, ed: ed };
+  /* 输入框失焦后：把排队中的云端更新补上；标签订阅/回到前台时立即检查一次 */
+  document.addEventListener('focusout', function () {
+    if (!cloudMode) return;
+    setTimeout(function () {
+      if (!isDrafting() && CL.pendingRev && CL.pendingRev !== CL.rev) {
+        var before = CL.rev;
+        cloudPull(true).then(function (ok) { if (ok && CL.rev !== before) toast('已同步 ' + (CL.lastBy || '同事') + ' 的最新修改'); });
+      }
+    }, 260);
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (!cloudMode || document.hidden) return;
+    if (CL.dirty) cloudPush(true); else cloudPollMeta();
+  });
+
+  window.NH = {
+    state: function () { return state; }, render: render, ed: ed,
+    cloud: {
+      on: function () { return cloudMode; },
+      status: function () { return { rev: CL.rev, on: CL.on, ready: CL.ready, dirty: CL.dirty, pushing: CL.pushing, err: CL.err, who: CL.who, lastBy: CL.lastBy, byMe: CL.byMe, fails: CL.fails }; },
+      pull: function () { return cloudPull(true); },
+      flush: function () { CL.dirty = true; return cloudPush(true); }
+    }
+  };
 })();
