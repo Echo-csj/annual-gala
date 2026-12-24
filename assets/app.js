@@ -16,19 +16,23 @@
   var SEG_ST = { todo: '未开始', doing: '进行中', done: '已完成', risk: '风险' };
   var AW_ST = { todo: '待确认', doing: '核对中', done: '已定稿', risk: '有风险' };
   var TASK_ST = { todo: '待启动', doing: '进行中', done: '已完成', blocked: '阻塞' };
+  var VEN_ST = { todo: '待考察', hold: '已预订', done: '已签约', risk: '已放弃' };
+  var VEN_KINDS = ['主会场', '晚宴场', '住宿', '餐饮', '其他'];
   var AW_CATS = ['专业考', '特别奖', '教学技能', '续费', '进步率', '课时', '年度榜', '行政', '文化', '年度最佳', '服务贡献', '节目', '会务', '抽奖'];
   var NAV = [
     { v: 'dash', t: '指挥台', k: '1', i: 'dash' },
     { v: 'flow', t: '流程编排', k: '2', i: 'flow' },
-    { v: 'awards', t: '奖项矩阵', k: '3', i: 'awards' },
-    { v: 'tasks', t: '筹备清单', k: '4', i: 'tasks' },
-    { v: 'crew', t: '人员分工', k: '5', i: 'crew' },
-    { v: 'ms', t: '倒排里程碑', k: '6', i: 'ms' },
-    { v: 'sync', t: '数据与协作', k: '7', i: 'sync' }
+    { v: 'venue', t: '场地', k: '3', i: 'pin' },
+    { v: 'awards', t: '奖项矩阵', k: '4', i: 'awards' },
+    { v: 'tasks', t: '筹备清单', k: '5', i: 'tasks' },
+    { v: 'crew', t: '人员分工', k: '6', i: 'crew' },
+    { v: 'ms', t: '倒排里程碑', k: '7', i: 'ms' },
+    { v: 'sync', t: '数据与协作', k: '8', i: 'sync' }
   ];
   var ICON = {
     dash: '<rect x="3" y="3" width="7.5" height="7.5" rx="1.6"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.6"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.6"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.6"/>',
     flow: '<path d="M8.5 6h12M8.5 12h12M8.5 18h12"/><circle cx="4" cy="6" r="1.1"/><circle cx="4" cy="12" r="1.1"/><circle cx="4" cy="18" r="1.1"/>',
+    pin: '<path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11z"/><circle cx="12" cy="10" r="2.6"/>',
     awards: '<path d="M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M7 6H4.2a2 2 0 0 0 2.1 2.6M17 6h2.8a2 2 0 0 1-2.1 2.6"/><path d="M12 14v5M8 19.5h8"/>',
     tasks: '<rect x="3" y="3" width="18" height="18" rx="4.5"/><path d="M8 12.2l2.8 2.8 5.2-5.8"/>',
     crew: '<circle cx="9" cy="8.2" r="3.3"/><path d="M2.8 20c0-3.4 2.8-5.6 6.2-5.6s6.2 2.2 6.2 5.6"/><path d="M16.2 5.3a3.3 3.3 0 0 1 0 5.9M18 20c0-2.6-.9-4.3-2.7-5.2"/>',
@@ -91,6 +95,15 @@
   }
 
   /* ================= 种子数据 ================= */
+  function venueRec(o) {
+    o = o || {};
+    return {
+      id: o.id || uid('v'), name: o.name || '新场地', kind: o.kind || '主会场',
+      addr: o.addr || '', cap: o.cap || '', contact: o.contact || '', phone: o.phone || '',
+      cost: o.cost || '', st: o.st || 'todo', note: o.note || '', main: !!o.main
+    };
+  }
+
   function buildEdition(id, meta, allDone) {
     var t = window.NH_TEMPLATE;
     var stages = t.stages.map(function (s) { return clone(s); });
@@ -100,25 +113,55 @@
         var o = clone(x); o.id = uid('s'); o.st = allDone ? 'done' : x.st; return o;
       });
     });
+    var taskSrc = t.tasks.concat(allDone ? [] : (t.tasks26 || []));
     return {
       id: id, name: meta.name, short: meta.short, label: meta.label, date: meta.date, venue: meta.venue,
       archived: !!meta.archived,
+      venues: (meta.venues && meta.venues.length) ? meta.venues.map(venueRec) : [venueRec({ name: meta.venue || '待定（酒店会场）', kind: '主会场', st: allDone ? 'done' : 'todo', main: true })],
       stages: stages, segments: segments,
       awards: t.awards.map(function (x) { var o = clone(x); o.id = uid('a'); o.st = allDone ? 'done' : x.st; return o; }),
-      tasks: t.tasks.map(function (x) { var o = clone(x); o.id = uid('t'); o.st = allDone ? 'done' : x.st; return o; }),
+      tasks: taskSrc.map(function (x) { var o = clone(x); o.id = uid('t'); o.st = allDone ? 'done' : x.st; return o; }),
       crew: t.crew.map(function (g) { var o = clone(g); o.id = uid('c'); o.members = g.members.map(function (m) { var mm = clone(m); mm.id = uid('m'); return mm; }); return o; }),
-      milestones: t.milestones.map(function (x) { var o = clone(x); o.id = uid('k'); o.st = allDone ? 'done' : x.st; return o; })
+      milestones: t.milestones.map(function (x) { var o = clone(x); o.id = uid('k'); o.st = allDone ? 'done' : x.st; return o; }),
+      mig: { t26: 1, v: 1 }
     };
   }
 
   function seed() {
-    var e27 = buildEdition('ed-2027', { name: '2026 财年 · 丁未羊年年度盛典', short: '2026 财年 · 羊年', label: '丁未 · 羊年', date: '2027-01-23', venue: '待定（酒店会场）', archived: false }, false);
-    var e24 = buildEdition('ed-2024', { name: '2024 财年 · 甲辰龙年年度盛典', short: '2024 财年 · 龙年', label: '甲辰 · 龙年', date: '2025-01-14', venue: '酒店会场', archived: true }, true);
+    var e27 = buildEdition('ed-2027', {
+      name: '2026 财年 · 丁未羊年年度盛典', short: '2026 财年 · 羊年', label: '丁未 · 羊年', date: '2027-01-23', venue: '待定（酒店会场）', archived: false,
+      venues: [{ name: '待定（酒店会场）', kind: '主会场', st: 'todo', main: true, note: '先把候选场地逐条登记进来，实地考察后把选定的一家设为「主场」。' }]
+    }, false);
+    var e24 = buildEdition('ed-2024', {
+      name: '2024 财年 · 甲辰龙年年度盛典', short: '2024 财年 · 龙年', label: '甲辰 · 龙年', date: '2025-01-14', venue: '酒店会场', archived: true,
+      venues: [{ name: '酒店会场', kind: '主会场', st: 'done', main: true }]
+    }, true);
     return {
       v: 1, active: e27.id, editions: (function () { var o = {}; o[e27.id] = e27; o[e24.id] = e24; return o; })(),
       sync: { owner: '', repo: '', branch: 'main', path: 'data/gala.json', token: '', auto: false, sha: null, last: null, ok: null, at: null },
       savedAt: Date.now()
     };
+  }
+
+  /* 旧数据迁移：补齐场地、2026 会议事项（12 项）—— 只对未归档届次执行一次 */
+  function migrate(o) {
+    var t = window.NH_TEMPLATE, changed = false;
+    Object.keys(o.editions || {}).forEach(function (id) {
+      var e = o.editions[id]; if (!e) return;
+      e.mig = e.mig || {};
+      if (!Array.isArray(e.venues) || !e.mig.v) {
+        e.venues = Array.isArray(e.venues) ? e.venues.map(venueRec) : [venueRec({ name: e.venue || '待定', kind: '主会场', st: e.archived ? 'done' : 'todo', main: true })];
+        e.mig.v = 1; changed = true;
+      }
+      if (!e.archived && !e.mig.t26) {
+        (t.tasks26 || []).forEach(function (x) {
+          if (e.tasks.some(function (k) { return k.t === x.t; })) return;
+          var c = clone(x); c.id = uid('t'); e.tasks.push(c);
+        });
+        e.mig.t26 = 1; changed = true;
+      }
+    });
+    return changed;
   }
 
   function load() {
@@ -128,6 +171,7 @@
       var o = JSON.parse(raw);
       if (!o || !o.editions || !o.active || !o.editions[o.active]) return null;
       o.sync = o.sync || { owner: '', repo: '', branch: 'main', path: 'data/gala.json', token: '', auto: false, sha: null, last: null };
+      if (migrate(o)) { try { localStorage.setItem(LS_KEY, JSON.stringify(o)); } catch (e2) { } }
       return o;
     } catch (e) { return null; }
   }
@@ -160,23 +204,30 @@
   function findAward(e, id) { for (var i = 0; i < e.awards.length; i++) if (e.awards[i].id === id) return e.awards[i]; return null; }
   function findTask(e, id) { for (var i = 0; i < e.tasks.length; i++) if (e.tasks[i].id === id) return e.tasks[i]; return null; }
   function findMs(e, id) { for (var i = 0; i < e.milestones.length; i++) if (e.milestones[i].id === id) return e.milestones[i]; return null; }
+  function findVenue(e, id) { var a = e.venues || []; for (var i = 0; i < a.length; i++) if (a[i].id === id) return a[i]; return null; }
+  function mainVenue(e) { var a = e.venues || [], v = null; a.forEach(function (x) { if (x.main) v = x; }); return v; }
+  function venueTxt(e) { var v = mainVenue(e); return (v && v.name) ? v.name : (e.venue || '场地待定'); }
 
+  /* 排期：start 起逐环节累加 dur；锚点可锁定开始时间。
+   * 恒等式：total（总时长 = 结束 − 起始） = sumDur（各环节时长合计）+ idle（锚点空档）− overlap（锚点重叠） */
   function schedule(e, stageId) {
     var st = getStage(e, stageId), segs = e.segments[stageId] || [];
-    var t = toMin(st.start), out = [], conflict = false;
+    var t = toMin(st.start), out = [], conflict = false, sumDur = 0, idle = 0, overlap = 0;
     segs.forEach(function (sg, i) {
       var start = t;
       if (sg.anchor && validTime(sg.anchor)) {
-        var a = toMin(sg.anchor);
-        if (a < t) conflict = true;
+        var a = toMin(sg.anchor), gap = a - t;
+        if (gap < 0) { conflict = true; overlap += -gap; }
+        else idle += gap;
         start = a;
       }
       var end = start + (+sg.dur || 0);
+      sumDur += (+sg.dur || 0);
       out.push({ seg: sg, start: start, end: end, idx: i + 1 });
       t = end;
     });
     var limit = toMin(st.limit);
-    return { rows: out, start: toMin(st.start), end: t, total: t - toMin(st.start), limit: limit, over: t > limit, conflict: conflict };
+    return { rows: out, start: toMin(st.start), end: t, total: t - toMin(st.start), sumDur: sumDur, idle: idle, overlap: overlap, limit: limit, over: t > limit, conflict: conflict };
   }
 
   function dueInfo(e, off, st) {
@@ -313,7 +364,7 @@
       '<div><div class="eyebrow">' + esc(e.label || '') + ' · ' + esc(String(e.short || e.name).split('·')[0].trim()) + '</div>' +
       '<h1 class="hero-title">年度颁奖盛典</h1>' +
       '<p class="hero-sub">年会项目组 · 工作推进平台　｜　流程固定化 · 分工到人 · 节点倒排</p>' +
-      '<div class="hero-meta">' + chip + '<span class="sep"></span><span>' + esc(e.venue || '场地待定') + '</span><span class="sep"></span><span>' + e.stages.length + ' 个阶段 · ' + segAll + ' 个环节</span></div>' +
+      '<div class="hero-meta">' + chip + '<span class="sep"></span><span>' + esc(venueTxt(e)) + '</span><span class="sep"></span><span>' + e.stages.length + ' 个阶段 · ' + segAll + ' 个环节</span></div>' +
       '</div><div class="cd">' + cd + '</div></div></section>';
 
     /* —— 未定档：把「先定档期」摆在最显眼处 —— */
@@ -406,7 +457,13 @@
         '<span class="bar" style="margin-top:8px"><i style="width:' + p + '%"></i></span></div>' +
         '<div class="sp-pct">' + p + '%</div></div>';
     }).join('');
-    var stagesCard = '<div class="card"><div class="sec-head"><h2 class="sec-title">三线进度</h2><span class="sec-meta">点击进入流程编排 →</span></div>' + spHTML + '</div>';
+    var sumTotal = 0, sumDurAll = 0, sumIdle = 0, sumOverlap = 0;
+    groups.forEach(function (g) { sumTotal += g.sc.total; sumDurAll += g.sc.sumDur; sumIdle += g.sc.idle; sumOverlap += g.sc.overlap; });
+    var sumNote = (sumIdle || sumOverlap)
+      ? '含锚点空档 ' + hdur(sumIdle) + (sumOverlap ? '、重叠 ' + hdur(sumOverlap) : '') + '，各环节合计 ' + hdur(sumDurAll)
+      : '各环节时长合计 = 总时长';
+    var totalFoot = '<div class="sp-sum"><span>三场合计总时长</span><b>' + hdur(sumTotal) + '</b><em>' + sumNote + '</em></div>';
+    var stagesCard = '<div class="card"><div class="sec-head"><h2 class="sec-title">三线进度</h2><span class="sec-meta">点击进入流程编排 →</span></div>' + spHTML + totalFoot + '</div>';
 
     /* —— 接下来：下一个倒排节点 + 最近截止 —— */
     var nextMs = null;
@@ -483,12 +540,14 @@
     }).join('');
 
     var sd = hasDate(e) ? offDate(e.date, st.dateOff) : null;
+    var rest = sc.limit - sc.end;
     var meta = '<div class="stage-meta">' +
       '<button class="date-chip" data-act="open-tbd" type="button" title="改期 · 三个阶段日期、筹备截止日同步重算">' + (sd ? fmtMD(sd) + ' ' + weekName(sd) + ' · ' + offTag(st.dateOff) : '待定档') + '</button>' +
       '<label>起始 <input class="tin" type="text" inputmode="numeric" data-stage-field="start" value="' + esc(st.start) + '" title="阶段开始时间 HH:MM"></label>' +
       '<span>结束 <em class="' + (sc.over ? 'over' : '') + '">' + toHHMM(sc.end) + '</em></span>' +
-      '<span>时长 <em>' + hdur(sc.total) + '</em></span>' +
+      '<span>总时长 <em>' + hdur(sc.total) + '</em></span>' +
       '<label>截止 <input class="tin" type="text" inputmode="numeric" data-stage-field="limit" value="' + esc(st.limit) + '" title="阶段最晚结束时间"></label>' +
+      '<span class="sm-rest' + (rest < 0 ? ' over' : '') + '">' + (rest < 0 ? '超出 ' + hdur(-rest) : rest === 0 ? '刚好踩线' : '余量 ' + hdur(rest)) + '</span>' +
       '</div>';
 
     var tl = sc.rows.filter(function (r) { return r.end > r.start; }).map(function (r) {
@@ -516,15 +575,74 @@
     if (sc.over) warn = '<div class="alert" style="margin-top:12px"><span>!</span><div><b>超出阶段截止时间</b>　预计 ' + toHHMM(sc.end) + ' 结束，晚于截止 ' + st.limit + '　—　请压缩时长或提前起始。</div></div>';
     if (sc.conflict) warn += '<div class="alert" style="margin-top:12px"><span>!</span><div><b>时间锚点冲突</b>　有环节锁定的开始时间早于上一环节结束时间。</div></div>';
 
+    /* 总时长口径：本阶段 总时长 = 各环节时长合计（+ 锚点空档 − 锚点重叠）；三场合计同口径 */
+    var parts = e.stages.map(function (s2) { return { name: s2.name, sc: schedule(e, s2.id) }; });
+    var allTotal = 0; parts.forEach(function (p) { allTotal += p.sc.total; });
+    var eqTxt = (sc.idle || sc.overlap)
+      ? '总时长 ' + hdur(sc.total) + ' ＝ 环节合计 ' + hdur(sc.sumDur) + (sc.idle ? ' ＋ 锚点空档 ' + hdur(sc.idle) : '') + (sc.overlap ? ' − 锚点重叠 ' + hdur(sc.overlap) : '')
+      : '总时长 ' + hdur(sc.total) + ' ＝ 各环节时长合计（改任一条时长，后续自动顺延，总时长同步重算）';
+    var sumLine = '<div class="flow-sum">' +
+      '<span class="fs-eq' + ((sc.idle || sc.overlap) ? ' warn' : '') + '">' + eqTxt + '</span>' +
+      '<span class="fs-all">三场合计 <b>' + hdur(allTotal) + '</b>　' + parts.map(function (p) { return esc(p.name) + ' ' + hdur(p.sc.total); }).join(' · ') + '</span>' +
+      '</div>';
+
     var head = '<div class="page-head"><div><div class="eyebrow">Program</div><h1 class="page-title">流程编排</h1>' +
-      '<p class="page-sub">改时长、调顺序、设锚点 —— 后续环节自动顺延；点开任一环节编辑负责人、状态与要点</p></div>' +
+      '<p class="page-sub">改时长、调顺序、设锚点 —— 后续环节自动顺延，阶段总时长与三场合计同步重算；点开任一环节编辑负责人、状态与要点</p></div>' +
       '<div class="head-actions"><button class="btn" data-act="print">打印流程单</button><button class="btn btn-primary" data-act="add-seg">＋ 新增环节</button></div></div>';
 
-    return head + '<div class="stage-bar"><div class="stage-tabs">' + tabs + '</div>' + meta + '</div>' +
+    return head + '<div class="stage-bar"><div class="stage-tabs">' + tabs + '</div>' + meta + '</div>' + sumLine +
       '<div class="tl">' + tl + '</div>' + warn +
       '<div class="flow-card"><div class="flow-head"><span></span><span>序号</span><span>时间</span><span>环节 / 要点</span><span>类型</span><span>负责人</span><span>状态</span><span>时长</span><span></span></div>' +
       (rows || '<div class="empty">本阶段还没有环节，点击下方添加。</div>') +
       '<div class="add-row" data-act="add-seg">＋ 添加环节</div></div>';
+  }
+
+  /* ================= 视图：场地 ================= */
+  function kindCls(k) { return k === '主会场' ? 'v-main' : k === '晚宴场' ? 'v-night' : 'v-lot'; }
+  function venueDot(st) { return st === 'done' ? 'done' : st === 'hold' ? 'doing' : st === 'risk' ? 'risk' : ''; }
+
+  function viewVenue() {
+    var e = ed();
+    var list = (e.venues || []).slice();
+    list.sort(function (a, b) { return (b.main ? 1 : 0) - (a.main ? 1 : 0); });
+    var main = mainVenue(e);
+    var signed = list.filter(function (v) { return v.st === 'done'; }).length;
+    var holding = list.filter(function (v) { return v.st === 'hold'; }).length;
+
+    var head = '<div class="page-head"><div><div class="eyebrow">Venue</div><h1 class="page-title">场地</h1>' +
+      '<p class="page-sub">把候选场地逐条登记进来 —— 地址、容纳人数、联系人、报价、考察状态；选定的一家「设为主场」，首页与各处标题即以它为准</p></div>' +
+      '<div class="head-actions"><button class="btn btn-primary" data-act="add-venue" type="button">＋ 添加场地</button></div></div>';
+
+    var stats = '<div class="kpis" style="margin-top:0;margin-bottom:14px">' +
+      '<div class="kpi"><div class="kpi-label">候选场地<span>数量</span></div><div class="kpi-val">' + list.length + '<small>个</small></div><div class="kpi-sub">' + (main ? '主场 · ' + esc(main.name) : '尚未指定主场') + '</div></div>' +
+      '<div class="kpi"><div class="kpi-label">已签约<span>已落定</span></div><div class="kpi-val">' + signed + '<small>个</small></div><div class="kpi-sub">已预订 ' + holding + ' 个</div></div>' +
+      '<div class="kpi"><div class="kpi-label">主场容量<span>人数</span></div><div class="kpi-val" style="font-size:24px">' + (main && main.cap ? esc(main.cap) : '—') + '</div><div class="kpi-sub">' + (main && main.addr ? esc(main.addr) : '地址待补充') + '</div></div>' +
+      '<div class="kpi"><div class="kpi-label">主场对接<span>联系人</span></div><div class="kpi-val" style="font-size:22px">' + (main && main.contact ? esc(main.contact) : '—') + '</div><div class="kpi-sub">' + (main && main.phone ? esc(main.phone) : '电话待补充') + '</div></div>' +
+      '</div>';
+
+    var cards = list.map(function (v) {
+      var line1 = v.addr ? '<div class="ven-addr">' + esc(v.addr) + '</div>' : '<div class="ven-addr muted">地址待补充</div>';
+      var facts = [];
+      if (v.cap) facts.push('<span>容纳 <b>' + esc(v.cap) + '</b></span>');
+      if (v.cost) facts.push('<span>费用 <b>' + esc(v.cost) + '</b></span>');
+      if (v.contact || v.phone) facts.push('<span>对接 <b>' + esc([v.contact, v.phone].filter(Boolean).join(' · ')) + '</b></span>');
+      return '<div class="ven-card' + (v.main ? ' is-main' : '') + '" data-act="open-venue" data-id="' + v.id + '">' +
+        '<div class="ven-top">' +
+        '<span class="venue-pill ' + kindCls(v.kind) + '">' + esc(v.kind) + '</span>' +
+        '<span class="ven-st"><span class="st-dot ' + venueDot(v.st) + '"></span>' + VEN_ST[v.st] + '</span>' +
+        '<button class="ven-star' + (v.main ? ' on' : '') + '" data-act="venue-main" data-id="' + v.id + '" type="button" title="' + (v.main ? '已是主场' : '设为主场') + '">' + (v.main ? '★ 主场' : '☆ 设为') + '</button>' +
+        '</div>' +
+        '<div class="ven-name">' + esc(v.name) + '</div>' + line1 +
+        '<div class="ven-facts">' + (facts.join('') || '<span class="muted">容量 / 费用 / 对接人待补充</span>') + '</div>' +
+        (v.note ? '<div class="ven-note">' + esc(v.note) + '</div>' : '') +
+        '</div>';
+    }).join('');
+
+    var body = list.length
+      ? '<div class="ven-grid">' + cards + '</div>'
+      : '<div class="card"><div class="empty">还没有登记场地。点右上角「＋ 添加场地」，先把候选酒店 / 会场记下来，考察后再把选定的一家设为「主场」。</div></div>';
+
+    return head + stats + body;
   }
 
   /* ================= 视图：奖项矩阵 ================= */
@@ -714,7 +832,7 @@
       '<div><span class="kbd">点日期</span>首页日期胶囊 = 改期；筹备截止、里程碑、阶段日期全部自动重算<span>一处改，处处算</span></div>' +
       '<div><span class="kbd">✓</span>今日聚焦 / 看板卡片上的 ✓，一键标记完成<span>不用开抽屉</span></div>' +
       '<div><span class="kbd">⌘ K</span>全局搜索（环节 / 奖项 / 筹备 / 人员 / 节点）<span>Ctrl+K 同效</span></div>' +
-      '<div><span class="kbd">⌘ 1–7</span>快速切换模块<span>对应侧栏顺序</span></div>' +
+      '<div><span class="kbd">⌘ 1–8</span>快速切换模块<span>对应侧栏顺序</span></div>' +
       '<div><span class="kbd">N</span>在流程编排中新增环节<span>仅流程页生效</span></div>' +
       '<div><span class="kbd">Esc</span>关闭抽屉 / 搜索面板<span></span></div>' +
       '<div><span class="kbd">拖动</span>流程行可拖动排序；看板卡片可拖动换列<span></span></div>' +
@@ -802,12 +920,32 @@
       '<div class="frow"><div class="field"><label>侧栏简称</label><input class="inp" data-ef="short" value="' + esc(e.short || '') + '"></div>' +
       '<div class="field"><label>干支标签</label><input class="inp" data-ef="label" value="' + esc(e.label || '') + '" placeholder="如 丁未 · 羊年"></div></div>' +
       '<div class="frow"><div class="field"><label>盛典日期</label><input class="inp" type="date" data-ef="date" value="' + esc(e.date) + '"></div>' +
-      '<div class="field"><label>场地</label><input class="inp" data-ef="venue" value="' + esc(e.venue || '') + '"></div></div>' +
+      '<div class="field"><label>场地（未设主场时的备用显示）</label><input class="inp" data-ef="venue" value="' + esc(e.venue || '') + '"></div></div>' +
       '<div class="hint" style="margin:-6px 0 16px">修改日期后，筹备清单截止日、倒排里程碑、倒计时全部按新日期重算。</div>' +
       '<div class="field"><label>归档状态</label><div class="seg-ctl"><button data-act="ed-archived" data-v="0" class="' + (!e.archived ? 'on' : '') + '" type="button">筹备中</button><button data-act="ed-archived" data-v="1" class="' + (e.archived ? 'on' : '') + '" type="button">已归档</button></div></div>' +
       '</div>' +
       '<div class="dw-foot"><button class="btn btn-danger btn-sm" data-act="del-edition" type="button">删除本届</button>' +
       '<button class="btn btn-sm btn-primary" data-act="close-drawer" type="button">完成</button></div>';
+  }
+
+  function drawerVenue(id) {
+    var e = ed(); var v = findVenue(e, id); if (!v) return '';
+    var kinds = VEN_KINDS.map(function (k) { return '<option' + (k === v.kind ? ' selected' : '') + '>' + k + '</option>'; }).join('');
+    return '<div class="dw-head"><div><div class="dw-kicker">场地 · ' + esc(v.kind) + '</div><div class="dw-title" id="dwVTitle">' + esc(v.name) + '</div></div>' +
+      '<button class="btn btn-sm btn-ghost" data-act="close-drawer" type="button">✕</button></div>' +
+      '<div class="dw-body">' +
+      '<div class="field"><label>场地名称</label><input class="inp" data-vf="name" value="' + esc(v.name) + '" placeholder="如 ×× 国际酒店 · 三楼宴会厅"></div>' +
+      '<div class="frow"><div class="field"><label>用途</label><select class="sel" data-vf="kind">' + kinds + '</select></div>' +
+      '<div class="field"><label>容纳人数</label><input class="inp" data-vf="cap" value="' + esc(v.cap) + '" placeholder="如 500 人"></div></div>' +
+      '<div class="field"><label>地址</label><input class="inp" data-vf="addr" value="' + esc(v.addr) + '" placeholder="酒店名称 / 详细地址"></div>' +
+      '<div class="frow"><div class="field"><label>对接人</label><input class="inp" data-vf="contact" value="' + esc(v.contact) + '" placeholder="酒店销售 / 会务对接"></div>' +
+      '<div class="field"><label>电话</label><input class="inp" data-vf="phone" value="' + esc(v.phone) + '"></div></div>' +
+      '<div class="field"><label>费用 / 报价</label><input class="inp" data-vf="cost" value="' + esc(v.cost) + '" placeholder="如 8.6 万（含场布 / 餐标）"></div>' +
+      '<div class="field"><label>考察 / 预订状态</label>' + statusCtl('venue-st', v.st, VEN_ST, ['todo', 'hold', 'done', 'risk'], v.id) + '</div>' +
+      '<div class="field"><label>备注（层高、柱距、停车、交通、进场时间…）</label><textarea class="txa" data-vf="note">' + esc(v.note) + '</textarea></div>' +
+      '</div>' +
+      '<div class="dw-foot"><button class="btn btn-danger btn-sm" data-act="venue-del" data-id="' + v.id + '" type="button">删除场地</button>' +
+      (v.main ? '<span class="dw-hint">★ 已是本届主场</span>' : '<button class="btn btn-sm btn-primary" data-act="venue-main" data-id="' + v.id + '" type="button">★ 设为主场</button>') + '</div>';
   }
 
   /* —— 定档抽屉：日期是第一件事 —— */
@@ -838,7 +976,7 @@
   function renderDrawer() {
     var box = $('drawer'), scrim = $('scrim'), d = ui.drawer;
     if (!d) { box.classList.remove('on'); scrim.classList.remove('on'); setTimeout(function () { if (!ui.drawer) box.innerHTML = ''; }, 340); return; }
-    var html = d.kind === 'seg' ? drawerSeg(d.id) : d.kind === 'award' ? drawerAward(d.id) : d.kind === 'task' ? drawerTask(d.id) : d.kind === 'tbd' ? drawerTbd() : drawerEdition();
+    var html = d.kind === 'seg' ? drawerSeg(d.id) : d.kind === 'award' ? drawerAward(d.id) : d.kind === 'task' ? drawerTask(d.id) : d.kind === 'venue' ? drawerVenue(d.id) : d.kind === 'tbd' ? drawerTbd() : drawerEdition();
     if (!html) { ui.drawer = null; renderDrawer(); return; }
     box.innerHTML = html; box.classList.add('on'); scrim.classList.add('on');
     box.scrollTop = 0;
@@ -851,7 +989,7 @@
   function render() {
     renderSide();
     var el = $('view'), v = ui.view;
-    var html = v === 'dash' ? viewDash() : v === 'flow' ? viewFlow() : v === 'awards' ? viewAwards() : v === 'tasks' ? viewTasks() : v === 'crew' ? viewCrew() : v === 'ms' ? viewMs() : viewSync();
+    var html = v === 'dash' ? viewDash() : v === 'flow' ? viewFlow() : v === 'venue' ? viewVenue() : v === 'awards' ? viewAwards() : v === 'tasks' ? viewTasks() : v === 'crew' ? viewCrew() : v === 'ms' ? viewMs() : viewSync();
     el.innerHTML = '<div class="page">' + html + '</div>';
   }
   function renderView() { renderSide(); render(); }
@@ -914,6 +1052,8 @@
     e.tasks.forEach(function (t) { t.id = uid('t'); t.st = 'todo'; });
     e.crew.forEach(function (g) { g.id = uid('c'); g.members.forEach(function (m) { m.id = uid('m'); }); });
     e.milestones.forEach(function (m) { m.id = uid('k'); m.st = 'todo'; });
+    e.venues = (e.venues || []).map(function (v) { var c = clone(v); c.id = uid('v'); c.st = 'todo'; return c; });
+    e.mig = { t26: 1, v: 1 };
     state.editions[e.id] = e; state.active = e.id; ui.edMenu = false; ui.view = 'dash'; ui.stage = e.stages[1] ? e.stages[1].id : e.stages[0].id;
     touch(); render(); openDrawer({ kind: 'tbd' }); toast('新届次已建好 · 先定档期，其余自动倒排');
   }
@@ -1032,6 +1172,7 @@
     e.tasks.forEach(function (t) { out.push({ kind: '筹备', title: t.t, sub: t.g + ' · ' + t.owner, go: function () { ui.view = 'tasks'; render(); openDrawer({ kind: 'task', id: t.id }); } }); });
     e.crew.forEach(function (g) { g.members.forEach(function (m) { out.push({ kind: '人员', title: m.name, sub: g.g + ' · ' + m.role, go: function () { switchView('crew'); } }); }); });
     e.milestones.forEach(function (m) { out.push({ kind: '节点', title: m.t, sub: offTag(m.off) + ' · ' + (m.owner || '待定'), go: function () { switchView('ms'); } }); });
+    (e.venues || []).forEach(function (v) { out.push({ kind: '场地', title: v.name, sub: v.kind + ' · ' + VEN_ST[v.st] + (v.main ? ' · 主场' : ''), go: function () { ui.view = 'venue'; render(); openDrawer({ kind: 'venue', id: v.id }); } }); });
     return out;
   }
   function flashSeg(id) {
@@ -1087,6 +1228,34 @@
       case 'goto-seg': ui.stage = a.getAttribute('data-stage'); ui.view = 'flow'; render(); if (id) flashSeg(id); break;
       case 'goto-task': ui.view = 'tasks'; render(); openDrawer({ kind: 'task', id: id }); break;
       case 'goto-ms': switchView('ms'); break;
+      /* —— 场地 —— */
+      case 'add-venue': {
+        var eva = ed();
+        var nv = venueRec({ name: '新场地', kind: '主会场', st: 'todo', main: !mainVenue(eva) });
+        eva.venues.push(nv); touch(); render(); openDrawer({ kind: 'venue', id: nv.id });
+        setTimeout(function () { var i = $('drawer').querySelector('[data-vf="name"]'); if (i) { i.focus(); i.select(); } }, 360);
+        break;
+      }
+      case 'open-venue': openDrawer({ kind: 'venue', id: id }); break;
+      case 'venue-st': { var vv = findVenue(ed(), id); if (vv) { vv.st = a.getAttribute('data-v'); touch(); render(); renderDrawer(); } break; }
+      case 'venue-main': {
+        var evm = ed(); var vm = findVenue(evm, id); if (!vm) break;
+        evm.venues.forEach(function (x) { x.main = (x.id === id); }); touch(); render();
+        if (ui.drawer && ui.drawer.kind === 'venue') renderDrawer();
+        toast('已设为主场 · ' + vm.name + '，首页以它为准');
+        break;
+      }
+      case 'venue-del': {
+        var evd = ed(); var vd = findVenue(evd, id); if (!vd) break;
+        if (!window.confirm('删除场地「' + vd.name + '」？')) break;
+        if (vd.main) {
+          var rest = evd.venues.filter(function (x) { return x.id !== id; });
+          if (rest.length && !rest.some(function (x) { return x.main; })) rest[0].main = true;
+        }
+        evd.venues = evd.venues.filter(function (x) { return x.id !== id; });
+        touch(); closeDrawer(); render(); toast('已删除场地');
+        break;
+      }
       /* —— 定档 —— */
       case 'open-tbd': openDrawer({ kind: 'tbd' }); break;
       case 'tbd-quick': applyDate(a.getAttribute('data-date'), true); break;
@@ -1207,7 +1376,7 @@
       case 'reset-edition': {
         if (!window.confirm('将本届流程、奖项、清单、人员、里程碑全部还原为模板初始状态？当前修改会丢失。')) break;
         var cur = ed();
-        var fresh = buildEdition(cur.id, { name: cur.name, short: cur.short, label: cur.label, date: cur.date, venue: cur.venue, archived: cur.archived }, cur.archived);
+        var fresh = buildEdition(cur.id, { name: cur.name, short: cur.short, label: cur.label, date: cur.date, venue: cur.venue, archived: cur.archived, venues: cur.venues }, cur.archived);
         state.editions[cur.id] = fresh; touch(); render(); toast('已重置为模板'); break;
       }
       case 'sy-auto': { state.sync.auto = a.getAttribute('data-v') === '1'; save(); render(); break; }
@@ -1246,6 +1415,11 @@
       if (k3 === 'off') { v3 = parseInt(v3, 10); if (isNaN(v3)) return; v3 = Math.max(-365, Math.min(365, v3)); }
       tk[k3] = v3; touch(); render();
       if (k3 === 'off') { var dEl = $('dwTaskDate'); if (dEl) { if (hasDate(e)) { var d = offDate(e.date, v3); dEl.textContent = '截止 ' + fmtYMD(d) + ' ' + weekName(d) + ' · ' + offTag(v3); } else dEl.textContent = '截止日待定档期后自动生成'; } }
+    } else if (ui.drawer.kind === 'venue' && el.hasAttribute('data-vf')) {
+      var vn = findVenue(e, ui.drawer.id); if (!vn) return;
+      var k5 = el.getAttribute('data-vf'); vn[k5] = el.value; touch(); render();
+      if (k5 === 'name') { var vt = $('dwVTitle'); if (vt) vt.textContent = el.value || '（未命名场地）'; }
+      if (k5 === 'kind') { var vk = $('drawer').querySelector('.dw-kicker'); if (vk) vk.textContent = '场地 · ' + el.value; }
     } else if (ui.drawer.kind === 'edition' && el.hasAttribute('data-ef')) {
       var k4 = el.getAttribute('data-ef'); var v4 = el.value;
       if (k4 === 'date') { if (v4 !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(v4)) return; }
@@ -1406,7 +1580,7 @@
       return;
     }
     if (document.activeElement && /input|textarea|select/i.test(document.activeElement.tagName)) return;
-    if (mod && key >= '1' && key <= '7') { ev.preventDefault(); switchView(NAV[+key - 1].v); return; }
+    if (mod && key >= '1' && key <= '9') { var ni = +key - 1; if (ni < NAV.length) { ev.preventDefault(); switchView(NAV[ni].v); } return; }
     if ((key === 'n' || key === 'N') && !mod) { if (ui.view === 'flow') { ev.preventDefault(); addSeg(ui.stage); } }
   });
 
